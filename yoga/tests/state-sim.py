@@ -98,16 +98,40 @@ class Clock:
 clock = Clock()
 
 
-class FakeSensors:
-    """What Sensors would return: one fixed (top, bottom) pair, set by the scenario."""
-    frozen = (False, False)
+class FakeSensors(posture.Sensors):
+    """The real Sensors, fed from the scenario instead of IIO: the sim's (top, bottom) pair in g,
+    with a one-LSB flicker on each half (what the real chips do, so the freeze judgement sees a
+    live sensor) unless the scenario freezes that half (`sim.frozen_halves`: its value then stays
+    bit-identical) or shakes it (`sim.jitter`: a real movement of that many g)."""
 
     def __init__(self, sim):
+        super().__init__()
         self.sim = sim
-        self.dirs = True
+        self.dirs = ["top", "bottom"]
+        self.scales = {"top": posture.G, "bottom": posture.G}   # raw values are g
+        self.tick = 0
+        self.held = {}
+        t0 = clock.t
+        self.last_change = [t0, t0]
+        self.last_move = [t0, t0]
 
     def read(self):
-        return None if self.sim.sensors_dead else self.sim.vec
+        sim = self.sim
+        if sim.sensors_dead:
+            return None
+        self.tick += 1
+        vals = []
+        for i in range(2):
+            v = list(sim.vec[i])
+            if i in sim.frozen_halves:
+                v = self.held.setdefault(i, list(v))
+            else:
+                self.held.pop(i, None)
+                v[0] += (1e-4 if self.tick % 2 else 0.0)
+                if sim.jitter:
+                    v[0] += sim.jitter * (1 if self.tick % 2 else -1)
+            vals += v
+        return self._judge(vals, clock.t)
 
     def discover(self):
         return True
@@ -236,6 +260,8 @@ class Sim:
         self.vec = SAMPLES[post]
         self.lid = False
         self.sensors_dead = False
+        self.frozen_halves = set()      # halves whose accelerometer reports bit-identical values
+        self.jitter = 0.0               # g of real movement on the live halves
         self.dock_ref = DockRef()
         self.osk_ref = HoldRef()
         self.world = World(self)
@@ -657,11 +683,14 @@ def sensors_frozen_and_dead():
     """A frozen accelerometer falls back to the live half; unreadable sensors do not stop the dock logic."""
     s = Sim("sensors_frozen_and_dead", post="laptop")
     s.run(3)
-    FakeSensors.frozen = (True, False)
-    s.run(2)
+    s.frozen_halves, s.jitter = {0}, 0.1      # the top stops reporting, the machine is being moved
+    s.run(9)
     st = yoga_state.read_state()
     check(st and st["sensors"] == "frozen-top" and st["posture"] in ("laptop", "flat"), f"frozen top: {st and (st['sensors'], st['posture'])}")
-    FakeSensors.frozen = (False, False)
+    s.frozen_halves, s.jitter = set(), 0.0
+    s.run(1)
+    st = yoga_state.read_state()
+    check(st and st["sensors"] == "ok", f"frozen top recovers: {st and st['sensors']}")
     s.sensors_dead = True
     s.run(2)
     s.world.user_show()
@@ -674,6 +703,50 @@ def sensors_frozen_and_dead():
           "with the sensors dead the dock still hides the keyboard and drives the touchpad and the reserve")
     s.sensors_dead = False
     s.run(2)
+    finish(s)
+    return s
+
+
+@scenario
+def freeze_noise_is_not_a_freeze():
+    """A top half repeating itself while the bottom only flickers by an LSB is no freeze (posture and keyboard stay)."""
+    s = Sim("freeze_noise_is_not_a_freeze", post="laptop")
+    s.run(3)
+    check(s.world.user_show(), "keyboard shown")
+    s.frozen_halves = {0}
+    s.run(15)
+    st = yoga_state.read_state()
+    check(st and st["sensors"] == "ok" and st["posture"] == "laptop", f"no false freeze: {st and (st['sensors'], st['posture'])}")
+    check(s.world.osk and not any(e == "osk-hide" for _, e in s.world.events), "keyboard still up")
+    check(not any(e == "layout:flat" for _, e in s.world.events), "no layout change")
+    s.jitter = 0.1                                     # now the machine really moves
+    s.run(8)
+    st = yoga_state.read_state()
+    check(st and st["sensors"] == "frozen-top", f"a real freeze is still seen: {st and st['sensors']}")
+    s.frozen_halves, s.jitter = set(), 0.0
+    s.run(2)
+    finish(s)
+    return s
+
+
+@scenario
+def laptop_flat_keeps_osk():
+    """laptop <-> flat is the same screens: the keyboard stays and Hyprland gets no new layout."""
+    s = Sim("laptop_flat_keeps_osk", post="laptop")
+    s.run(3)
+    check(s.world.user_show(), "keyboard shown")
+    n = len(s.world.events)
+    for name in ("flat", "laptop", "flat"):
+        s.set_posture(name)
+        s.run(3)
+        st = yoga_state.read_state()
+        check(st and st["posture"] == name, f"posture {name}: {st and st['posture']}")
+        check(s.world.osk, f"keyboard still up in {name}")
+    check(not any(e in ("osk-hide",) or e.startswith("layout:") for _, e in s.world.events[n:]),
+          f"no hide, no layout: {s.world.events[n:]}")
+    s.set_posture("tablet")                            # a real panel change still puts it away first
+    s.run(3)
+    check(not s.world.osk, "tablet hides the keyboard")
     finish(s)
     return s
 

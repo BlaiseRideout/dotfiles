@@ -31,7 +31,6 @@ No third-party Python packages are needed.
 """
 import argparse
 import collections
-import ctypes
 import csv
 import fcntl
 import glob
@@ -45,9 +44,7 @@ import socket
 import struct
 import subprocess
 import sys
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -100,7 +97,6 @@ FLAT_TOP_FLIPPED = False
 # Postures that count as tablet mode (virtual SW_TABLET_MODE) and that pop up the
 # on-screen keyboard.
 TABLET_MODE_POSTURES = ("tablet", "tent")
-OSK_POSTURES = ()   # the keyboard is no longer shown by posture: only by its own button/gesture (yoga-osk)
 
 # --- classifier thresholds (degrees of hinge opening, g, seconds) --------------
 DEBOUNCE_S = 0.5
@@ -140,6 +136,15 @@ SENSOR_BAD_AFTER_S = 2.0
 # from the live half alone, assuming the hinge is flat (both halves share its
 # orientation), which gives both screens on and the right rotation for a book or a stand.
 FROZEN_AFTER_S, FROZEN_OTHER_S = 5.0, 2.0
+# ...but "the other one changed" must mean it MOVED, not that its raw values flickered by an LSB
+# of noise (that made the top half "freeze" for a few seconds every so often on a laptop resting
+# on a desk, substituted the bottom half for it, read the opening as 180 deg and committed "flat",
+# ~1150 times in three days). The live half counts as moved when its vector (g) is more than
+# FREEZE_MOVE_G from where it was at its last move; or when the gyros show hinge rate above
+# HINGE_DEADBAND_DPS (a hinge that turns while one sensor reports the same values for 5 s is a
+# stuck sensor, even when the other half lies still on a desk). Once flagged, a half stays frozen
+# until its raw values change again, so a quiet machine does not flap the flag.
+FREEZE_MOVE_G = 0.05
 # While a frozen half is held at its folded-back opening (see the main loop), the half that still
 # reports lying flat (|z| at least this) for this long ends the hold.
 FOLD_HOLD_FLAT_Z, FOLD_HOLD_FLAT_S = 0.95, 3.0
@@ -250,9 +255,12 @@ def find_accels():
     found.sort()
     top, bottom = found[0][1], found[1][1]
     labels = [f[2] for f in found]
-    if any(w in labels[0] for w in ("display", "lid", "screen", "top")) or any(w in labels[1] for w in ("base", "keyboard", "bottom")):
-        top, bottom = found[0][1], found[1][1]
-    elif any(w in labels[1] for w in ("display", "lid", "screen", "top")) or any(w in labels[0] for w in ("base", "keyboard", "bottom")):
+    def says(label, words):
+        return any(w in re.split(r"[^a-z]+", label) for w in words)
+    lid_w, base_w = ("display", "lid", "screen", "top"), ("base", "keyboard", "bottom")
+    if says(labels[0], lid_w) or says(labels[1], base_w):
+        pass                                                  # instance order stands
+    elif says(labels[1], lid_w) or says(labels[0], base_w):
         top, bottom = found[1][1], found[0][1]
     if SWAP_ACCELS:
         top, bottom = bottom, top
@@ -334,12 +342,14 @@ class Sensors:
     made one of the two sensors freeze (see read())."""
 
     def __init__(self):
-        self.pool = ThreadPoolExecutor(max_workers=6)
         self.raw_prev = [None, None]
         self.last_change = [time.monotonic(), time.monotonic()]
         self.grace_until = 0.0
         self.frozen = (False, False)
         self.frozen_since = [None, None]
+        self.ref_g = [None, None]        # each half's vector (g) at its last real move
+        self.last_move = [time.monotonic(), time.monotonic()]
+        self.last_hinge_move = -1e9      # when the gyros last saw the hinge turn
         self.gyros = None
         self.gyro_scale = 0.0
         self.hinge_rate = None           # deg/s, top minus bottom, X axis; None = no gyros
@@ -442,6 +452,8 @@ class Sensors:
         self.raw_prev = [None, None]
         self.frozen = (False, False)
         self.frozen_since = [None, None]
+        self.ref_g = [None, None]
+        self.last_move = [time.monotonic()] * 2
         self.travel_since_frozen = 0.0
         self.hinge_travel = 0.0
         self.gyros = None
@@ -468,6 +480,7 @@ class Sensors:
         self.hinge_rate = rate
         if abs(rate) >= HINGE_DEADBAND_DPS:
             step = abs(rate) * dt
+            self.last_hinge_move = now
             self.hinge_int += rate * dt
             self.hinge_travel += step
             if any(self.frozen):
@@ -546,13 +559,24 @@ class Sensors:
     def _judge(self, vals, now):
         if self.grace_until and now < self.grace_until:      # just resumed: judge the sensors afresh
             self.last_change = [now, now]
+            self.last_move = [now, now]
+        out = []
+        for i, d in enumerate(self.dirs):
+            sc = self.scales[d] / G
+            out.append(tuple(v * sc for v in vals[3 * i:3 * i + 3]))
         for i in range(2):
             raw = tuple(vals[3 * i:3 * i + 3])
             if raw != self.raw_prev[i]:
                 self.raw_prev[i] = raw
                 self.last_change[i] = now
+            ref = self.ref_g[i]
+            if ref is None or math.dist(ref, out[i]) > FREEZE_MOVE_G:
+                self.ref_g[i] = out[i]
+                self.last_move[i] = now
+        hinge_moving = now - self.last_hinge_move < FROZEN_OTHER_S
         self.frozen = tuple(
-            now - self.last_change[i] >= FROZEN_AFTER_S and now - self.last_change[1 - i] < FROZEN_OTHER_S
+            now - self.last_change[i] >= FROZEN_AFTER_S
+            and (self.frozen[i] or hinge_moving or now - self.last_move[1 - i] < FROZEN_OTHER_S)
             for i in range(2))
         for i in range(2):
             if not self.frozen[i]:
@@ -569,10 +593,6 @@ class Sensors:
                         pass
         if not any(self.frozen):
             self.travel_since_frozen = 0.0
-        out = []
-        for i, d in enumerate(self.dirs):
-            sc = self.scales[d] / G
-            out.append(tuple(v * sc for v in vals[3 * i:3 * i + 3]))
         return out[0], out[1]
 
 
@@ -600,10 +620,10 @@ def orient_angle(x, y):
 
 def quad_from_angle(theta, cur):
     """Quarter-turn count (0 normal, 1 right-up, 2 upside-down, 3 left-up) with hysteresis."""
-    centre = {0: 0.0, 1: 90.0, 2: 180.0, 3: -90.0}[cur]
-    if abs(wrap180(theta - centre)) <= 45.0 + ORIENT_HYST:
+    centres = (0.0, 90.0, 180.0, -90.0)
+    if abs(wrap180(theta - centres[cur])) <= 45.0 + ORIENT_HYST:
         return cur
-    return {0: 0, 1: 1, 2: 2, 3: 3}[min((0, 1, 2, 3), key=lambda q: abs(wrap180(theta - {0: 0.0, 1: 90.0, 2: 180.0, 3: -90.0}[q])))]
+    return min(range(4), key=lambda q: abs(wrap180(theta - centres[q])))
 
 
 class Reading:
@@ -770,6 +790,20 @@ def layout_for(key):
     return lay
 
 
+def panel_layout(lay):
+    """The part of a layout the screens depend on: what is lit, how it is rotated and arranged.
+
+    The posture NAME is dropped for laptop / flat / closed: yoga.lua only looks at the name for
+    book, tablet and tent (workspace placement, bar split, touch gestures, tablet-mode landing),
+    and treats every other name as the plain laptop. So a laptop <-> flat change with the same
+    panels needs neither a new layout in Hyprland nor the on-screen keyboard put away. (The name
+    is still published in state.json for the other tools.)"""
+    if lay is None:
+        return None
+    name = lay["posture"] if lay["posture"] in ("book", "tablet", "tent") else "plain"
+    return {**lay, "posture": name}
+
+
 def lua_call(lay, pid):
     def p(d):
         return "{ on = %s, transform = %d }" % ("true" if d["on"] else "false", d["transform"])
@@ -808,27 +842,7 @@ def parse_force(text):
 # Outputs: Hyprland, tablet-mode switch, on-screen keyboard
 # =============================================================================
 
-def hypr_env():
-    """Environment with a valid HYPRLAND_INSTANCE_SIGNATURE (the newest live
-    instance when the unit did not inherit one)."""
-    env = dict(os.environ)
-    rt = Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "hypr"
-    sig = env.get("HYPRLAND_INSTANCE_SIGNATURE")
-    if sig and (rt / sig).is_dir():
-        return env
-    best = None
-    for d in rt.glob("*/hyprland.lock"):
-        try:
-            pid = int(d.read_text().split()[0])
-            os.kill(pid, 0)
-        except (OSError, ValueError, IndexError):
-            continue
-        t = d.stat().st_mtime
-        if best is None or t > best[0]:
-            best = (t, d.parent.name)
-    if best:
-        env["HYPRLAND_INSTANCE_SIGNATURE"] = best[1]
-    return env
+hypr_env = yoga_state.hypr_env
 
 
 def hypr_repl(code, dry=False, timeout=8):
@@ -847,7 +861,7 @@ def hypr_repl(code, dry=False, timeout=8):
 class TabletSwitch:
     """A virtual evdev device that only reports SW_TABLET_MODE (raw /dev/uinput
     ioctls; python-evdev is not needed). Needs write access to /dev/uinput
-    (yoga/udev/62-yoga-uinput.rules); without it the switch is skipped, once."""
+    (yoga/udev/62-yoga-touchpad.rules); without it the switch is skipped, once."""
 
     EV_SYN, EV_SW, SW_TABLET_MODE = 0, 5, 1
     UI_SET_EVBIT, UI_SET_SWBIT = 0x40045564, 0x4004556D
@@ -913,12 +927,10 @@ class TabletSwitch:
 
 
 class Osk:
-    """yoga-osk show/hide. The daemon only ever HIDES it (never by a posture change shows it);
-    `show` is kept for the OSK_POSTURES tunable."""
+    """yoga-osk hide. The daemon only ever HIDES it (a posture change never shows it)."""
 
     def __init__(self, dry=False, enabled=True):
         self.dry, self.enabled = dry, enabled
-        self.out = None          # connector wvkbd was last started for (None = the default, the bottom panel)
 
     def _run(self, args, env=None):
         if self.dry:
@@ -932,21 +944,17 @@ class Osk:
         except OSError as ex:
             log(f"yoga-osk: {ex}")
 
-    def show(self, output=None, default_output=None):
-        if not self.enabled:
-            return
-        env = {}
-        if output:
-            env["YOGA_OSK_OUTPUT"] = output
-            if output != (self.out or default_output) and not self.dry:
-                # laid out for another screen: stop it gracefully (it lets go of its modifiers), start afresh
-                subprocess.run([OSK, "stop"], check=False, env=hypr_env(), timeout=5)
-            self.out = output
-        self._run([OSK, "show"], env)
-
     def hide(self):
         if self.enabled:
             self._run([OSK, "hide"])
+
+    @staticmethod
+    def _wvkbd_running():
+        try:
+            return subprocess.run(["pgrep", "-x", "-u", str(os.getuid()), os.environ.get("YOGA_OSK_WVKBD", "wvkbd-yoga")],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
 
     def hide_sync(self, wait=0.8):
         """Put the keyboard away NOW and wait until its layer is gone, so whatever follows
@@ -957,17 +965,20 @@ class Osk:
         if self.dry:
             log(f"[dry-run] {OSK} hide (and wait)")
             return False
-        if not yoga_state.osk_visible():
+        was_visible = yoga_state.osk_visible()
+        # (a show may still be starting wvkbd, with no layer yet: `yoga-osk hide` waits for its lock
+        # and hides whatever that show leaves)
+        if not was_visible and not self._wvkbd_running():
             return False
         try:
             subprocess.run([OSK, "hide"], env=hypr_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=3)
+                           stderr=subprocess.DEVNULL, timeout=5)   # (yoga-osk waits for its lock up to 2 s)
         except (OSError, subprocess.TimeoutExpired) as ex:
             log(f"yoga-osk hide: {ex}")
         t0 = time.monotonic()
         while yoga_state.osk_visible() and time.monotonic() - t0 < wait:
             time.sleep(0.05)
-        return True
+        return was_visible
 
 
 # =============================================================================
@@ -999,7 +1010,6 @@ class Daemon:
         self.last = None                 # last Reading
         self.sensor_fail_logged = False
         self.ring = collections.deque(maxlen=200)
-        self.outputs = None              # {"top": "eDP-1", "bottom": "eDP-2"}
         self.stop = False
         self.sock = None
         # the effective state (docs/yoga-book/state-machine.md)
@@ -1016,6 +1026,7 @@ class Daemon:
         self.state_file = yoga_state.state_path()
         self.publish_state = (not dry) or bool(os.environ.get("YOGA_STATE_FILE"))
         self._osk_facing = None
+        self._frozen_logged = (False, False)
         self.sock_path = Path(os.environ.get("YOGA_POSTURE_SOCK") or (RUNTIME / ("ctl-dry.sock" if dry else "ctl.sock")))
         self.sel = selectors.DefaultSelector()
 
@@ -1077,7 +1088,8 @@ class Daemon:
         if cmd == "cycle":
             order = [None, "laptop", "book", "tent", "tablet"]
             cur = self.forced[0] if self.forced else None
-            nxt = order[(order.index(cur) + 1) % len(order)]
+            # a forced posture that is not in the list (flat, closed) counts as auto: start over
+            nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else order[0]
             return self.handle({"cmd": "auto"} if nxt is None else {"cmd": "force", "arg": nxt})
         if cmd == "reset":
             self.forced = ("laptop", None, None)
@@ -1271,7 +1283,7 @@ class Daemon:
                     log(f"hinge moved ~{self.sensors.travel_since_frozen:.0f} deg (gyros) while a sensor is frozen")
                 if self.sensors.revive(i):
                     return
-        if fr != getattr(self, "_frozen_logged", (False, False)):
+        if fr != self._frozen_logged:
             self._frozen_logged = fr
             log("accelerometer frozen: " + ("top" if fr[0] else "bottom" if fr[1] else "none") +
                 (" (using the other half, assuming the hinge is flat; held if folded back)" if any(fr) else " (recovered)"))
@@ -1387,8 +1399,11 @@ class Daemon:
         # floating over the one lit screen), and waits for its layer to be gone, before the panels
         # change under it. It is never raised by a posture change. Starting up: only when the new
         # posture is not the plain one the previous daemon left behind.
+        # Only an actual change of the panels counts (see panel_layout): laptop <-> flat is the same
+        # screens, and the keyboard the user is typing on stays.
         first = old is None
-        if (not first and (old[0] != post or key[1] != self._osk_facing)) or (first and post not in ("laptop", "flat")):
+        if (not first and (panel_layout(layout_for(old)) != panel_layout(self.want) or key[1] != self._osk_facing)) \
+                or (first and post not in ("laptop", "flat")):
             if self.osk.hide_sync():
                 self.osk_seen = False
                 self.osk_hold.value = False
@@ -1406,11 +1421,7 @@ class Daemon:
 
     def try_apply(self, now, post, old_post, key):
         lay = self.want
-        if lay != self.applied:
-            if self.outputs is None:
-                ok, out = hypr_repl("return table.concat({yoga_panel_outputs()}, ',')")
-                if ok and "," in out:
-                    self.outputs = dict(zip(("top", "bottom"), out.split(",")))
+        if panel_layout(lay) != panel_layout(self.applied):
             ok, out = hypr_repl(lua_call(lay, os.getpid()), dry=self.dry)
             if ok:
                 if self.apply_logged_fail:
@@ -1451,7 +1462,7 @@ class Daemon:
             if now >= next_t:
                 try:
                     self.step(now)
-                    if self.want is not None and self.want != self.applied and now - self.apply_failed_at > 3.0:
+                    if self.want is not None and panel_layout(self.want) != panel_layout(self.applied) and now - self.apply_failed_at > 3.0:
                         self.try_apply(now, self.committed[0], self.committed[0], self.committed)
                 except Exception as e:     # never die on one bad tick
                     log(f"tick error: {type(e).__name__}: {e}")
