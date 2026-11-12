@@ -44,6 +44,16 @@ local function suspended()
     for _, c in ipairs(cmds) do if c:find("systemctl suspend", 1, true) then return true end end
     return false
 end
+-- fake lid state: the module reads it through io.popen("cat /proc/acpi/button/lid/*/state")
+local fake_lid = "state:      closed\n"
+local real_popen = io.popen
+io.popen = function(cmd, mode)
+    if cmd:find("/proc/acpi/button/lid", 1, true) then
+        local left = fake_lid
+        return { read = function() local r = left; left = ""; return r end, close = function() return true end }
+    end
+    return real_popen(cmd, mode)
+end
 local function guard(pid)
     os.execute("mkdir -p " .. rt .. "/yoga")
     local f = assert(io.open(rt .. "/yoga/folded", "w"))
@@ -78,6 +88,23 @@ M.lid_changed(true)
 check(suspended(), "an empty guard file does not block")
 M.lid_changed(false)
 os.remove(rt .. "/yoga/folded")
+
+-- 4b. stale lid_closed (an open event was missed) while the lid is really open: no suspend
+cmds = {}
+fake_lid = "state:      closed\n"
+M.lid_changed(true)
+check(suspended(), "lid really closed, no externals: suspends")
+cmds = {}
+fake_lid = "state:      open\n"
+M.lid_changed(true)   -- the stale "closed" arrives; the real lid says open
+check(not suspended(), "stale lid_closed with the lid really open does not suspend")
+-- the flag is gone: a later layout pass (no lid event) with the lid now really closed must not
+-- suspend. A flag that were still set would suspend here (lid_changed is NOT called again).
+cmds = {}
+fake_lid = "state:      closed\n"
+yoga_set_posture(nil)
+check(not suspended(), "... and the stale flag was cleared (a layout pass with the lid now closed does not suspend)")
+M.lid_changed(false)
 
 -- 5. going to one panel hands the reserved workspaces back first
 yoga_bottom_reserved = true

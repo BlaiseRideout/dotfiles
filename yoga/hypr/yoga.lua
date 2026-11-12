@@ -173,14 +173,18 @@ return function(host)
     -- keep_cursor_off_bottom). Logical pixels; far more than one pointer event can move.
     local RESERVED_AWAY = 10000
 
-    local lid_closed = false
-    do
+    -- The lid as the kernel reports it: true closed, false open, nil unreadable (no lid switch)
+    local function read_lid_closed()
         local p = io.popen("cat /proc/acpi/button/lid/*/state 2>/dev/null")
-        if p then
-            lid_closed = (p:read("*a") or ""):find("closed") ~= nil
-            p:close()
-        end
+        if not p then return nil end
+        local s = p:read("*a") or ""
+        p:close()
+        if s:find("closed") then return true end
+        if s:find("open") then return false end
+        return nil
     end
+
+    local lid_closed = read_lid_closed() == true
 
     -- The docked monitor's entry in config.lua (`docked`) if m is one
     local function docked_of(m)
@@ -243,6 +247,12 @@ return function(host)
         -- forget a "closed" that was read in the fold, so it cannot come back when the posture changes
         if lid_closed and yoga_folded() then lid_closed = false end
         local lid = lid_closed
+        -- A missed lid-open event (around a resume, say) leaves lid_closed stale; check the real
+        -- lid before suspending, so a later monitor event cannot suspend a machine in use.
+        if lid and #ext == 0 and read_lid_closed() == false then
+            lid_closed = false
+            lid = false
+        end
         if lid and #ext == 0 then
             hl.exec_cmd("systemctl suspend")
             return
