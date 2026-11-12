@@ -11,7 +11,13 @@
 #   yoga-sign-kernels --check    only report; exit 1 if any kernel is not signed by our key
 #   yoga-sign-kernels FILE...    same, for the given files instead of /boot/vmlinuz-*
 #
-# Test hooks (used to try this as a normal user on copies): SB_KEY, SB_CRT, SB_BOOT.
+# Test hooks (used to try this as a normal user on copies): SB_KEY, SB_CRT, SB_BOOT, SB_FP.
+#
+# Expected certificate: setup.sh writes the SHA256 fingerprint of the enrolled cert to
+# /etc/refind.d/keys/refind_local.sha256 (SB_FP overrides the path; EXPECT_CERT_SHA256 in the
+# environment overrides the file). If the cert at SB_CRT has another fingerprint (e.g. dkms
+# regenerated a key + cert because one file was missing) nothing is signed or checked: that key is
+# not the one enrolled in MOK. No file and no variable: behave as before, with a note.
 #
 # Design notes
 #  * "Signed" means sbverify --cert <our cert> succeeds, not "has some signature":
@@ -20,13 +26,17 @@
 #    signature is stripped (sbattach --remove) from a scratch copy first.
 #  * The signed image is built next to the target (same filesystem) and renamed
 #    into place, so /boot/vmlinuz-* is never half-written. Mode is preserved
-#    (sbsign output would otherwise be 0600).
+#    (sbsign output would otherwise be 0600). Scratch files are named /boot/.sbsign.XXXXXX and
+#    /boot/.sbstrip.XXXXXX so they never match the vmlinuz-* glob (the old names did, and a
+#    leftover was taken for a kernel); old-style leftovers are skipped.
 #  * Failure is loud and non-zero: an unsigned kernel is unbootable with Secure
 #    Boot on, and pacman only prints a warning for a failed PostTransaction hook.
 set -u
 
 KEY=${SB_KEY:-/etc/refind.d/keys/refind_local.key}
 CRT=${SB_CRT:-/etc/refind.d/keys/refind_local.crt}
+
+FP=${SB_FP:-${CRT%.crt}.sha256}
 
 check_only=0
 if [ "${1:-}" = "--check" ]; then check_only=1; shift; fi
@@ -36,6 +46,15 @@ else
 	files=()
 	for f in "${SB_BOOT:-/boot}"/vmlinuz-*; do [ -e "$f" ] && files+=("$f"); done
 fi
+# leftover scratch files of the old naming scheme (vmlinuz-X.sbsign.AbC123) are not kernels
+kept=()
+for f in "${files[@]}"; do
+	case ${f##*/} in
+		*.sbsign.*|*.sbstrip.*) echo "yoga-sign-kernels: $f: leftover scratch file of an old version, skipped (delete it)" >&2 ;;
+		*) kept+=("$f") ;;
+	esac
+done
+files=("${kept[@]}")
 [ "${#files[@]}" -gt 0 ] || { echo "yoga-sign-kernels: no kernels found in /boot" >&2; exit 0; }
 
 for tool in sbsign sbverify sbattach; do
@@ -50,10 +69,31 @@ if [ ! -r "$CRT" ] || { [ "$check_only" = 0 ] && [ ! -r "$KEY" ]; }; then
 	cat >&2 <<EOF
 yoga-sign-kernels: !! cannot read the signing key/cert ($KEY, $CRT).
   The kernels in /boot are NOT signed by this run. With Secure Boot ON the machine
-  will not boot them. Put the key pair back (see docs/yoga-book/secureboot.md) and run
-  /usr/local/sbin/yoga-sign-kernels as root.
+  will not boot them. Put the key pair back (see docs/yoga-book/secureboot.md, "Back up the key pair")
+  and run /usr/local/sbin/yoga-sign-kernels as root.
 EOF
 	exit 1
+fi
+
+# the cert must be the enrolled one
+want=${EXPECT_CERT_SHA256:-}; wsrc=EXPECT_CERT_SHA256
+[ -n "$want" ] || { [ -r "$FP" ] && want=$(tr -d ' \n' < "$FP") && wsrc=$FP; }
+if [ -n "$want" ]; then
+	have=$(openssl x509 -in "$CRT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)
+	if [ "${have^^}" != "${want^^}" ]; then
+		cat >&2 <<EOF
+yoga-sign-kernels: !! $CRT has SHA256 fingerprint
+    ${have:-(unreadable)}
+  but the enrolled one is
+    $want
+  (from $wsrc). Refusing: a kernel signed with this key does not boot
+  ("Access Denied"). Restore the original key pair from your offline backup (docs/yoga-book/secureboot.md,
+  "Back up the key pair"); dkms regenerates a NEW key + cert at those paths if either file is missing.
+EOF
+		exit 1
+	fi
+else
+	echo "yoga-sign-kernels: note: no expected-certificate fingerprint ($FP absent): not checking which cert this is; re-run setup.sh to record it" >&2
 fi
 
 rc=0
@@ -72,8 +112,9 @@ for f in "${files[@]}"; do
 		rc=1
 		continue
 	fi
-	stripped=$(mktemp "$f.sbstrip.XXXXXX") && tmps+=("$stripped") &&
-		signed=$(mktemp "$f.sbsign.XXXXXX") && tmps+=("$signed") || { echo "yoga-sign-kernels: $f: cannot create scratch files next to it" >&2; rc=1; continue; }
+	dir=$(dirname -- "$f")
+	stripped=$(mktemp "$dir/.sbstrip.XXXXXX") && tmps+=("$stripped") &&
+		signed=$(mktemp "$dir/.sbsign.XXXXXX") && tmps+=("$signed") || { echo "yoga-sign-kernels: $f: cannot create scratch files next to it" >&2; rc=1; continue; }
 	if cp -- "$f" "$stripped" &&
 		{ sbattach --remove "$stripped" >/dev/null 2>&1 || true; } &&
 		sbsign --key "$KEY" --cert "$CRT" --output "$signed" "$stripped" >/dev/null &&

@@ -814,6 +814,8 @@
 # signing drop-in are only installed once it exists, otherwise they would make every
 # kernel/DKMS update fail on a machine that is not set up for Secure Boot yet.
 #   ansible-playbook setup.yaml -e yoga_secureboot=false     # skip all of this
+# `setup.sh --revert` leaves /etc/refind.d/keys/.yoga-secureboot-reverted: while it exists the
+# hook and DKMS drop-in below are NOT reinstalled (a normal run of setup.sh removes it).
 - name: Look for the Secure Boot signing key (Yoga Book)
   tags: [ secureboot ]
   when: yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
@@ -823,10 +825,30 @@
   loop: [ /etc/refind.d/keys/refind_local.key, /etc/refind.d/keys/refind_local.crt ]
   register: yoga_sb_keys
 
+- name: Look for the Secure Boot revert marker (Yoga Book)
+  tags: [ secureboot ]
+  when: yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
+  become: true
+  ansible.builtin.stat:
+    path: /etc/refind.d/keys/.yoga-secureboot-reverted
+  register: yoga_sb_reverted
+
+- name: Say that Secure Boot signing was reverted (Yoga Book)
+  tags: [ secureboot ]
+  when:
+    - yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
+    - yoga_sb_reverted.stat.exists
+  ansible.builtin.debug:
+    msg: >-
+      Secure Boot kernel signing skipped: yoga/secureboot/setup.sh --revert was run
+      (/etc/refind.d/keys/.yoga-secureboot-reverted exists). Run yoga/secureboot/setup.sh again
+      to turn it back on (it removes the marker).
+
 - name: Say why the Secure Boot hook is skipped (Yoga Book)
   tags: [ secureboot ]
   when:
     - yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
+    - not yoga_sb_reverted.stat.exists
     - not (yoga_sb_keys.results | map(attribute='stat.exists') | list is all)
   ansible.builtin.debug:
     msg: >-
@@ -838,6 +860,7 @@
   tags: [ secureboot ]
   when:
     - yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
+    - not yoga_sb_reverted.stat.exists
     - yoga_sb_keys.results | map(attribute='stat.exists') | list is all
   become: true
   block:
@@ -866,8 +889,35 @@
         mode: "0644"
       register: yoga_sb_dkms
 
+    - name: Check that the installed DKMS modules are signed by our certificate
+      # Read-only. `modinfo -F sig_key` is the serial of the signing cert, compared with the cert's
+      # (setup.sh dkms_foreign does the same). Prints one line per module that is unsigned or signed
+      # by another key; so a failed earlier re-sign is retried and a rotated key re-signs.
+      ansible.builtin.shell: |
+        set -u
+        command -v dkms >/dev/null || exit 0
+        norm() { tr -d ':[:space:]' | tr 'a-f' 'A-F' | sed 's/^0*//'; }
+        want=$(openssl x509 -in /etc/refind.d/keys/refind_local.crt -noout -serial | sed 's/^serial=//' | norm)
+        [ -n "$want" ] || exit 0
+        seen=" "
+        while IFS= read -r l; do
+          k=$(echo "${l#*/}" | cut -d, -f2 | tr -d ' ')
+          case $seen in *" $k "*) continue ;; esac
+          seen="$seen$k "
+          for f in /usr/lib/modules/$k/updates/dkms/*.ko*; do
+            [ -f "$f" ] || continue
+            [ "$(modinfo -F sig_key "$f" 2>/dev/null | norm)" = "$want" ] || echo "$f"
+          done
+        done < <(dkms status 2>/dev/null | grep ': installed')
+        exit 0
+      args:
+        executable: /bin/bash
+      register: yoga_sb_foreign
+      changed_when: false
+      check_mode: false
+
     - name: Re-sign the installed DKMS modules with it
-      when: yoga_sb_dkms is changed
+      when: yoga_sb_dkms is changed or (yoga_sb_foreign.stdout | trim | length > 0)
       ansible.builtin.shell: |
         set -u
         # No `dkms remove` first: a failed rebuild would leave the module uninstalled. build --force
