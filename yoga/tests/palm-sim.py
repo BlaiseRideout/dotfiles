@@ -149,6 +149,17 @@ def s_teleport(w):
     check(w.state("top"), "a 3000-unit jump in one frame suppresses at once, before the density window is full")
 
 
+def s_stall_no_false_jump(w):
+    # after a daemon stall the last buffered and the first new frame share a timestamp: not a jump
+    for _ in range(12):
+        w.feed(touch_report(48, [(1, 5000, 3000)]))
+        w.step()
+    w.d.palm.stall(w.t)
+    w.feed(touch_report(48, [(1, 8000, 3000)]))
+    w.step()
+    check(not w.calls, "a position change across a stall is not a jump")
+
+
 def s_jump_other_ids(w):
     # two fingers far apart that swap slots are two ids, not one contact teleporting
     for i in range(30):

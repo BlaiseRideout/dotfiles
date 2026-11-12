@@ -192,6 +192,11 @@ class Node:
         of the hidraw, so frames were lost that are not the palm's doing: forget the density seen
         so far and judge a contact again only after a fresh window."""
         self.times.clear()
+        # the last frame seen before the gap and the first after it can carry one timestamp (a
+        # buffered batch): that is no jump
+        self.prev = {}
+        self.jump = 0
+        self.jump_seen = False
         if self.down:
             self.down_since = max(self.down_since, now)
 
