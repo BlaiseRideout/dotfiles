@@ -51,8 +51,16 @@ tag=v0.21
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-git clone -q --depth 1 --branch "$tag" https://github.com/jjsullivan5196/wvkbd.git "$work/wvkbd"
+# the tag is pinned to its commit too (a moved or re-pushed tag must not change what gets built)
+repo=https://github.com/jjsullivan5196/wvkbd.git
+commit=f7e9ea3a7565decd0d120861c1cb36a7b6836244      # git ls-remote $repo refs/tags/v0.21 'refs/tags/v0.21^{}'
+git clone -q --depth 1 --branch "$tag" "$repo" "$work/wvkbd"
 cd "$work/wvkbd"
+got=$(git rev-parse HEAD)
+if [ "$got" != "$commit" ]; then
+  echo "wvkbd: $tag is at $got, expected $commit; refusing to build" >&2
+  exit 1
+fi
 git apply "$here/yoga.patch"
 make -j"$(nproc)" wvkbd-mobintl
 mkdir -p "$(dirname "$dest")"
