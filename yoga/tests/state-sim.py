@@ -22,6 +22,7 @@ import argparse
 import importlib.machinery
 import importlib.util
 import json
+from pathlib import Path
 import os
 import re
 import shutil
@@ -463,6 +464,188 @@ def finish(sim):
         check(False, f"{sim.name}: {v}" + (f"  (x{n} ticks)" if n > 1 else ""))
     CHECKS[0] += 1
     sim.world.violations.clear()
+
+
+@scenario
+def stream_quiet_half_is_seeded():
+    """a still half never pushes a sample: seeded from sysfs at open, refreshed when it stays silent"""
+    class FakeStream:
+        def __init__(self, samples=None):
+            self.samples, self.fd, self.d = samples or [], 1, None
+
+        def start(self):
+            return True
+
+        def drain(self):
+            out, self.samples = self.samples, []
+            return out
+
+        def stop(self):
+            pass
+
+    root = os.path.join(TMP, "stream-seed")
+    dirs = []
+    for n, vals in enumerate(((10, 20, 30), (40, 50, 60))):
+        d = Path(root) / f"iio:device{n}"
+        d.mkdir(parents=True, exist_ok=True)
+        for a, v in zip("xyz", vals):
+            (d / f"in_accel_{a}_raw").write_text(str(v))
+        dirs.append(d)
+    gy = []
+    for n in range(2):
+        d = Path(root) / f"gyro{n}"
+        d.mkdir(exist_ok=True)
+        (d / "in_anglvel_x_raw").write_text("0")
+        gy.append(d)
+    saved = posture.IioStream
+    posture.IioStream = lambda d, kind: FakeStream()
+    try:
+        s = posture.Sensors()
+        s.dirs, s.gyros, s.gyro_scale = dirs, gy, 1e-6
+        s.scales = {d: posture.G / 100 for d in dirs}   # 0.01 g per count: a one-count refresh is no motion
+        s._open_streams()
+        check(s.streams is not None, "stream seed: opened")
+        s.streams[1].samples = [(40, 50, 60, 1)]       # only the bottom half ever speaks
+        r = s.read()
+        check(r is not None, "stream seed: a reading on the first call with a silent half")
+        check(r and abs(r[0][0] - 0.10) < 1e-9, "stream seed: the quiet half holds its sysfs value")
+        (dirs[0] / "in_accel_x_raw").write_text("11")   # it moved, but no sample was pushed
+        for _ in range(3):
+            clock.t += 1.0
+            s.streams[1].samples = [(40, 50, 60, 1)]
+            r = s.read()
+        check(r and abs(r[0][0] - 0.10) < 1e-9, "stream seed: not re-read before the stall time")
+        clock.t += posture.STREAM_STALL_S
+        s.streams[1].samples = [(40, 50, 60, 1)]
+        r = s.read()
+        check(r and abs(r[0][0] - 0.11) < 1e-9, "stream seed: refreshed from sysfs after the stall time")
+        check(s.streams is not None, "stream seed: still streaming (no full sysfs fallback)")
+        # an unreadable seed: wait for stream samples
+        (dirs[1] / "in_accel_x_raw").unlink()
+        s.close()
+        s.stream_off_until = 0.0
+        s._open_streams()
+        check(s.stream_latest[1] is None and s.read() is None, "stream seed: failed seed waits for samples")
+        # ...and with sysfs readable again, the quiet half is retried once STREAM_STALL_S has passed, with
+        # only the other half sending (no pushed sample from the failed half to hide a missing retry)
+        (dirs[1] / "in_accel_x_raw").write_text("40")
+        for _ in range(int(posture.STREAM_STALL_S) + 2):
+            clock.t += 1.0
+            s.streams[0].samples = [(10, 20, 30, 1)]
+            r = s.read()
+        check(r is not None and s.stream_latest[1] == (40, 50, 60),
+              "stream seed: a failed seed is retried from sysfs after the stall time, without any sample from that half")
+
+        def fresh(tag):
+            """Two healthy halves, scale 0.01 g per raw count; returns (sensors, dirs)"""
+            rt = Path(TMP) / tag
+            ds = []
+            for n, vals in enumerate(((1000, 2000, 3000), (4000, 5000, 6000))):
+                d = rt / f"iio:device{n}"
+                d.mkdir(parents=True, exist_ok=True)
+                for a, v in zip("xyz", vals):
+                    (d / f"in_accel_{a}_raw").write_text(str(v))
+                ds.append(d)
+            g2 = []
+            for n in range(2):
+                d = rt / f"gyro{n}"
+                d.mkdir(exist_ok=True)
+                (d / "in_anglvel_x_raw").write_text("0")
+                g2.append(d)
+            t = posture.Sensors()
+            t.dirs, t.gyros, t.gyro_scale = ds, g2, 1e-6
+            t.scales = {d: posture.G / 100 for d in ds}
+            t._open_streams()
+            return t, ds
+
+        # a still quiet half is not called frozen because the other half only has noise; real motion does
+        t, ds = fresh("stream-freeze")
+        check(posture.STREAM_STALL_S < posture.FROZEN_AFTER_S, "stream refresh: the period is below FROZEN_AFTER_S")
+        for k in range(30):
+            clock.t += 0.4
+            t.streams[0].samples = [(1000 + k % 2, 2000, 3000, 1)]
+            t.read()
+        check(t.frozen == (False, False), f"stream freeze: still quiet half + noisy other half is not frozen: {t.frozen}")
+        for k in range(12):
+            clock.t += 0.4
+            t.streams[0].samples = [(1000 + 100 * (k % 2), 2000, 3000, 1)]
+            t.read()
+        check(t.frozen == (False, True), f"stream freeze: real motion of the other half makes the silent one frozen: {t.frozen}")
+
+        # a half that moves while its buffer pushes nothing: reopen once, then sysfs for STREAM_RETRY_S
+        t, ds = fresh("stream-dead-half")
+        old = t.streams
+        for k in range(3):
+            clock.t += 1.0
+            t.streams[0].samples = [(1000, 2000, 3000 + k % 2, 1)]
+            t.read()
+        (ds[1] / "in_accel_x_raw").write_text("4500")           # 5 g: it moved, nothing was pushed
+        for _ in range(int(posture.STREAM_STALL_S) + 2):
+            clock.t += 1.0
+            if t.streams:
+                t.streams[0].samples = [(1000, 2000, 3000, 1)]
+            r = t.read()
+            if t.streams is not old:
+                break
+        check(t.streams is not old, "stream dead half: the buffers were closed or reopened")
+        check(r is not None and abs(r[1][0] - 45.0) < 1e-6, f"stream dead half: the reading is not lost, it carries the fresh value: {r}")
+        clock.t += 1.0
+        r = t.read()
+        check(t.streams is not None and t.streams is not old and r is not None, "stream dead half: reopened and re-seeded")
+        check(t.stream_latest[1] == (4500, 5000, 6000), "stream dead half: re-seeded from the moved value")
+        second = t.streams
+        (ds[1] / "in_accel_x_raw").write_text("1000")           # moves again, still silent
+        for _ in range(int(posture.STREAM_STALL_S) + 2):
+            clock.t += 1.0
+            if t.streams:
+                t.streams[0].samples = [(1000, 2000, 3000, 1)]
+            r = t.read()
+            if not t.streams:
+                break
+        check(t.streams is None and t.stream_off_until > clock.t, "stream dead half: a recurrence falls back to sysfs polling")
+        check(r is not None, "stream dead half: ...and that cycle still yields a reading")
+        clock.t += 1.0
+        check(t.read() is not None and t.streams is None, "stream dead half: sysfs readings meanwhile, no reopen loop")
+        clock.t += posture.STREAM_RETRY_S
+        check(t.read() is not None and t.streams is not None, "stream dead half: buffers tried again after STREAM_RETRY_S")
+
+        # the moving half's first sample arrives late (during the sysfs reads): no reopen
+        class LateStream:
+            def __init__(self, batches):
+                self.batches, self.fd, self.d = batches, 1, None
+
+            def start(self):
+                return True
+
+            def drain(self):
+                return self.batches.pop(0) if self.batches else []
+
+            def stop(self):
+                pass
+
+        t, ds = fresh("stream-late")
+        old = t.streams
+        for k in range(3):
+            clock.t += 1.0
+            t.streams[0].samples = [(1000, 2000, 3000 + k % 2, 1)]
+            t.read()
+        (ds[1] / "in_accel_x_raw").write_text("4500")
+        t.streams[1] = LateStream([[], [(4500, 5000, 6000, 2)]])   # empty at the top drain, sample on the second
+        for _ in range(int(posture.STREAM_STALL_S) + 2):
+            clock.t += 1.0
+            t.streams[0].samples = [(1000, 2000, 3000, 1)]
+            r = t.read()
+            if t.stream_latest[1] == (4500, 5000, 6000):
+                break
+        check(t.stream_latest[1] == (4500, 5000, 6000), "stream late sample: taken from the second drain")
+        check(t.streams is old and r is not None, "stream late sample: no reopen")
+        check(t.stream_off_until <= clock.t, "stream late sample: no sysfs fallback")
+
+        s.streams[1].samples = [(1, 2, 3, 1)]
+        check(s.read() is not None, "stream seed: ...and a pushed sample completes it")
+    finally:
+        posture.IioStream = saved
+    CHECKS[0] += 1
 
 
 @scenario

@@ -366,6 +366,10 @@ class Sensors:
         self.stream_rx = 0.0             # when an accelerometer sample last arrived (or the streams started)
         self.stream_off_until = 0.0      # polling sysfs until then after a stall
         self.stream_latest = [None, None]
+        self.stream_half_rx = [0.0, 0.0]  # when each accelerometer last delivered a stream sample (or was seeded)
+        self.stream_half_poll = [0.0, 0.0]  # when each half was last refreshed from sysfs
+        self.seed_note = None
+        self.stream_reopen_t = -1e9      # when a half that moved without pushing last made us reopen the buffers
         self.gyro_latest = [0, 0]        # last X raw of the top and bottom gyro
         self.dirs = None
         self.scales = {}
@@ -402,9 +406,42 @@ class Sensors:
             self.streams = streams
             self.stream_latest = [None, None]
             self.stream_rx = time.monotonic()
+            self.stream_half_rx = [self.stream_rx, self.stream_rx]
+            self.stream_half_poll = [self.stream_rx, self.stream_rx]
+            self._seed_streams()
             self.stream_note = None
             self.stream_prev_t = None
             log("streaming the accelerometers and gyros from the IIO buffers")
+
+    def _sysfs_accel(self, i):
+        """Half i's raw (x, y, z) from sysfs, or None. Reads are sequential, as in read()."""
+        try:
+            return tuple(int((self.dirs[i] / f"in_accel_{a}_raw").read_text()) for a in "xyz")
+        except (OSError, ValueError):
+            return None
+
+    def _seed_streams(self):
+        """The sensor hub pushes a sample only when a value changes, so a half that is lying still never
+        delivers a first one: start each half (and the gyros' X) from one sysfs read."""
+        failed = False
+        for i in range(2):
+            v = self._sysfs_accel(i)
+            if v is None:
+                failed = True
+            else:
+                self.stream_latest[i] = v
+        if self.gyros:
+            for i in range(2):
+                try:
+                    self.gyro_latest[i] = int((self.gyros[i] / "in_anglvel_x_raw").read_text())
+                except (OSError, ValueError):
+                    pass
+        if failed:
+            if self.seed_note is None:
+                self.seed_note = "cannot seed the accelerometers from sysfs; waiting for stream samples"
+                log(self.seed_note)
+        else:
+            self.seed_note = None
 
     def close(self):
         for st in self.streams or []:
@@ -529,6 +566,7 @@ class Sensors:
             if samples[i]:
                 x, y, z, _ = samples[i][-1]
                 self.stream_latest[i] = (x, y, z)
+                self.stream_half_rx[i] = now
         if samples[0] or samples[1]:
             self.stream_rx = now
         elif now - self.stream_rx >= STREAM_STALL_S:     # open but silent: the sensor hub is wedged
@@ -536,6 +574,51 @@ class Sensors:
             self.close()
             self.stream_off_until = now + STREAM_RETRY_S
             return None
+        for i in range(2):
+            # a half that has been silent while the other one speaks is most likely lying still (the hub
+            # pushes changes only): look at it through sysfs now and then rather than holding its value
+            # forever. Identical values do not touch last_change in _judge, so the freeze timer of that
+            # half keeps running; what keeps a still half from being called frozen is _judge's requirement
+            # of real motion (FREEZE_MOVE_G / gyro) of the other one. STREAM_STALL_S, the refresh period,
+            # must therefore stay below FROZEN_AFTER_S, or a genuinely frozen half could look refreshed.
+            if (self.streams is not None and not samples[i]
+                    and now - self.stream_half_rx[i] >= STREAM_STALL_S
+                    and now - self.stream_half_rx[1 - i] < STREAM_STALL_S
+                    and now - self.stream_half_poll[i] >= STREAM_STALL_S):
+                self.stream_half_poll[i] = now
+                v = self._sysfs_accel(i)
+                if v is not None:
+                    old = self.stream_latest[i]
+                    sc = self.scales[self.dirs[i]] / G
+                    if old is not None and math.dist(old, v) * sc > FREEZE_MOVE_G:
+                        # it differs from the held value. The half may just have started moving, its first
+                        # sample arriving during the sysfs reads above: look at the buffer once more.
+                        late = self.streams[i].drain()
+                        if late:
+                            x, y, z, _ = late[-1]
+                            self.stream_latest[i] = (x, y, z)
+                            self.stream_half_rx[i] = now
+                            self.stream_rx = now
+                            continue
+                        # it moved, yet the buffer pushed nothing: the stream of this half is dead while
+                        # sysfs works (refreshing would hide that forever). Reopen and re-seed, once per
+                        # STREAM_RETRY_S; if it recurs, poll sysfs for that long instead. The fresh value
+                        # is kept, so this cycle still yields a reading.
+                        if now - self.stream_reopen_t >= STREAM_RETRY_S:
+                            log(f"stream for half {i} delivered nothing while it moved; reopening the buffers")
+                            self.stream_reopen_t = now
+                        else:
+                            log(f"stream for half {i} again delivered nothing while it moved; polling sysfs for {STREAM_RETRY_S:.0f} s")
+                            self.stream_off_until = now + STREAM_RETRY_S
+                        self.close()
+                    self.stream_latest[i] = v
+        for i in range(2):
+            if self.stream_latest[i] is None and not samples[i]:
+                if now - self.stream_half_poll[i] >= STREAM_STALL_S:
+                    self.stream_half_poll[i] = now
+                    v = self._sysfs_accel(i)
+                    if v is not None:
+                        self.stream_latest[i] = v
         if self.stream_latest[0] is None or self.stream_latest[1] is None:
             return None
         self._hinge_from_stream(samples[2], samples[3], now)
@@ -966,13 +1049,13 @@ class Osk:
             log(f"[dry-run] {OSK} hide (and wait)")
             return False
         was_visible = yoga_state.osk_visible()
-        # (a show may still be starting wvkbd, with no layer yet: `yoga-osk hide` waits for its lock
-        # and hides whatever that show leaves)
+        # (a show may still be starting wvkbd, with no layer yet: `yoga-osk hide` leaves a marker
+        # that show honours, and waits for its lock up to 2 s)
         if not was_visible and not self._wvkbd_running():
             return False
         try:
             subprocess.run([OSK, "hide"], env=hypr_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=5)   # (yoga-osk waits for its lock up to 2 s)
+                           stderr=subprocess.DEVNULL, timeout=5)   # (yoga-osk waits for its lock up to 2 s, then hides anyway; a show still running sees its hide marker and hides again)
         except (OSError, subprocess.TimeoutExpired) as ex:
             log(f"yoga-osk hide: {ex}")
         t0 = time.monotonic()
