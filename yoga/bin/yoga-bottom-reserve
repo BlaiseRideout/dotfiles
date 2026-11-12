@@ -107,10 +107,46 @@ def apply_dock(hidden):
     return p.returncode == 0 and "error" not in (p.stdout + p.stderr).lower()
 
 
+def notif_saved_path():
+    return yoga_state.runtime_dir() / "yoga-bottom-reserve.notification-monitors"
+
+
+def config_get(path):
+    """Noctalia's current value for `path` as text, or None."""
+    try:
+        p = subprocess.run(["noctalia", "msg", "config-get", path], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    v = p.stdout.strip()
+    return v if p.returncode == 0 and v and not v.lower().startswith("error") else None
+
+
+def notifs_original():
+    """notification.monitors as the user had it, as a TOML array text. Saved in the runtime dir
+    before the first change, so a restarted watcher puts that back and not whatever it left."""
+    try:
+        v = notif_saved_path().read_text().strip()
+        if v:
+            return v
+    except OSError:
+        pass
+    v = config_get("notification.monitors")
+    if v is None or not v.startswith("["):
+        return None
+    try:
+        notif_saved_path().write_text(v + "\n")
+    except OSError:
+        pass
+    return v
+
+
 def apply_notifs(hidden):
     """Keep notification toasts off the bottom screen while the on-screen keyboard is up: Noctalia
     shows them on the outputs listed in notification.monitors (empty = all), so list every other
-    output while hidden and empty the list again afterwards."""
+    output while hidden and put the user's own list back afterwards."""
+    orig = notifs_original()
+    if orig is None:
+        return False        # cannot read the current value: do not touch it (retried)
     out = bottom_output()
     if not out:
         return False
@@ -120,13 +156,19 @@ def apply_notifs(hidden):
         names = [m["name"] for m in (d if isinstance(d, list) else []) if m["name"] != out and not m.get("disabled")]
         if not names:
             return True     # nowhere else to show them: leave it
-    value = "[" + ", ".join(f'"{n}"' for n in names) + "]"
+    value = "[" + ", ".join(f'"{n}"' for n in names) + "]" if hidden else orig
     try:
         p = subprocess.run(["noctalia", "msg", "config-set", "notification.monitors", value],
                            capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return p.returncode == 0 and "error" not in (p.stdout + p.stderr).lower()
+    ok = p.returncode == 0 and "error" not in (p.stdout + p.stderr).lower()
+    if ok and not hidden:
+        try:
+            notif_saved_path().unlink()     # restored: the next hide records the then-current value
+        except OSError:
+            pass
+    return ok
 
 
 def hide_osk():

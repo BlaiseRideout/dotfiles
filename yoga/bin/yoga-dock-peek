@@ -13,8 +13,10 @@ shows over the windows, and turns it back on when
 
 The dock of the bottom screen stays away while that screen is reserved for the keyboard
 (yoga-bottom-reserve), so this shows the top screen's. Noctalia keeps the setting in its
-settings.toml, so the script puts it back whatever happens to it (TERM, INT, errors);
-$YOGA_DOCK_SMART (default true) is the value it is put back to.
+settings.toml, so the script puts it back whatever happens to it (TERM, INT, errors). It is put back
+to the value found when the peek started (read with `noctalia msg config-get`; "true" if that fails),
+which is also saved in the pid file, so a peek that was killed outright (SIGKILL, power loss) is
+undone by the next run. $YOGA_DOCK_SMART, when set, overrides the value put back.
 
   yoga-dock-peek          # show, or hide again if it is showing
 """
@@ -30,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import yoga_state   # noqa: E402
 
 PEEK_S = float(os.environ.get("YOGA_DOCK_PEEK_S", "10"))
-SMART = os.environ.get("YOGA_DOCK_SMART", "true")
+SMART = os.environ.get("YOGA_DOCK_SMART")      # override; default: what was found
 GRACE_S = 0.8                # the swipe itself changes the focus; do not count that
 HIDE_AFTER = (b"openwindow>>", b"activewindowv2>>", b"workspacev2>>")
 
@@ -45,6 +47,26 @@ def set_smart(value):
                        capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass
+
+
+def get_smart():
+    """The current dock.smart_auto_hide ("true"/"false"), or None."""
+    try:
+        p = subprocess.run(["noctalia", "msg", "config-get", "dock.smart_auto_hide"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    v = p.stdout.strip().lower()
+    return v if p.returncode == 0 and v in ("true", "false") else None
+
+
+def saved_value():
+    """The value a (possibly dead) peek saved in the pid file, else None."""
+    try:
+        v = pid_file().read_text().split()[1]
+    except (OSError, IndexError):
+        return None
+    return v if v in ("true", "false") else None
 
 
 def running_peek():
@@ -81,7 +103,14 @@ def main():
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
     signal.signal(signal.SIGINT, lambda *_: stop.append(1))
-    pid_file().write_text(str(os.getpid()))
+    # a stale pid file is a peek that died without restoring: its saved value is the real original
+    original = saved_value()
+    if original:
+        set_smart(original)
+    else:
+        original = get_smart() or "true"
+    restore = SMART or original
+    pid_file().write_text(f"{os.getpid()} {original}\n")
     ev = hypr_events()
     set_smart("false")
     try:
@@ -110,7 +139,7 @@ def main():
             if time.monotonic() - t0 > GRACE_S and any(ln.startswith(HIDE_AFTER) for ln in lines):
                 break
     finally:
-        set_smart(SMART)
+        set_smart(restore)
         try:
             if pid_file().read_text().split()[0] == str(os.getpid()):
                 pid_file().unlink()
