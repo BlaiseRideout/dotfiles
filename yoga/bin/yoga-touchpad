@@ -143,12 +143,32 @@ def config_path():
 def load_config():
     cfg = copy.deepcopy(DEFAULTS)
     p = config_path()
+    user = {}
     if p.exists() and tomllib is not None:
         try:
-            deep_merge(cfg, tomllib.loads(p.read_text()))
+            user = tomllib.loads(p.read_text())
+            deep_merge(cfg, copy.deepcopy(user))
         except Exception as e:  # keep running on defaults, loudly
             log(f"config {p}: {e}; using defaults")
+            user = {}
+    # the osk strip follows the keyboard's real height unless the user set strip.osk.y
+    cfg["_osk_auto"] = "y" not in ((user.get("strip") or {}).get("osk") or {})
     return cfg
+
+
+OSK_GAP_PX = 6      # between the on-screen keyboard's bottom edge and the strip (0.598 -> 0.605 of 900)
+
+
+def osk_strip_top():
+    """The osk strip's top edge (fraction of the panel's height), from the keyboard yoga-osk
+    started: $XDG_RUNTIME_DIR/yoga-osk.height holds "<keyboard height> <panel height>" in
+    logical px. None when it is missing or odd (the configured value is used)."""
+    try:
+        h, ph = (float(v) for v in (runtime_dir() / "yoga-osk.height").read_text().split()[:2])
+    except (OSError, ValueError):
+        return None
+    top = (h + OSK_GAP_PX) / ph if ph > 0 else 0
+    return round(top, 4) if 0.2 < top < 0.9 else None
 
 
 def log(msg):
@@ -488,6 +508,9 @@ class Router:
         self.contacts = {}      # source slot -> Contact
         self.slot = 0
         self.dropping = False   # inside a SYN_DROPPED burst
+        # set by Active: -> the device's current slot. The kernel sends ABS_MT_SLOT only when the
+        # slot changes, so after a drop our idea of it may be stale.
+        self.resync_slot = None
 
     def set_rect(self, rect, button_rects=()):
         """New strip: only contacts that START later use it."""
@@ -503,6 +526,11 @@ class Router:
                 if self.dropping:       # the frame the kernel dropped: forget everything
                     self.dropping = False
                     self.release_all()
+                    if self.resync_slot is not None:
+                        try:
+                            self.slot = int(self.resync_slot())
+                        except Exception:
+                            pass
                 else:
                     self.flush()
             return
@@ -603,20 +631,15 @@ def hypr_has_devices(names):
     return all(n in have for n in names)
 
 
+hypr_repl = yoga_state.hypr_repl
+
+
 def hypr_poke():
-    try:
-        subprocess.run(["hyprctl", "repl", "if yoga_apply_devices then yoga_apply_devices() end"],
-                       capture_output=True, timeout=5, env=hypr_env())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    hypr_repl("if yoga_apply_devices then yoga_apply_devices() end", timeout=5)
 
 
 def hypr_pointer_off_bottom():
-    try:
-        subprocess.run(["hyprctl", "repl", "if yoga_pointer_off_bottom then yoga_pointer_off_bottom() end"],
-                       capture_output=True, timeout=5, env=hypr_env())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    hypr_repl("if yoga_pointer_off_bottom then yoga_pointer_off_bottom() end", timeout=5)
 
 
 def verbose():
@@ -743,6 +766,11 @@ class Active:
         self.lost_at = None     # set while the real touchscreen is away (lose_source)
         self.drops = 0
 
+    def device_slot(self):
+        """The touchscreen's current MT slot, as the kernel has it (after a SYN_DROPPED)."""
+        _, e = ev()
+        return self.dev.absinfo(e.ABS_MT_SLOT).value
+
     def open(self, wait_hypr=True):
         cfg = self.cfg
         if self.dry:
@@ -765,6 +793,7 @@ class Active:
         if cfg["buttons"]["enabled"]:
             self.buttons = ButtonSink(self.pad.out, publish=not self.dry)
         self.router = Router(self.pad, self.screen, self.rect, buttons=self.buttons, button_rects=self.button_rects)
+        self.router.resync_slot = self.device_slot
         # let Hyprland find the new devices and bind the touchscreen before it receives touches
         if wait_hypr:
             names = [hypr_name(cfg["pad"]["name"]), hypr_name(cfg["screen"]["name"])]
@@ -936,7 +965,8 @@ class Daemon:
         if raw != self.dock_raw and (self.debug or self.dock_raw is not None):
             log(f"keyboard_position {self.dock_raw} -> {raw}")
         if eff != self.dock_eff and self.dock_eff is not None and eff == 0:
-            log(f"keyboard detached (0 for {yoga_state.DOCK_DEBOUNCE_S} s)")
+            wait = yoga_state.DOCK_DEBOUNCE_FROM_1_S if self.dock_eff == 1 else yoga_state.DOCK_DEBOUNCE_S
+            log(f"keyboard detached (0 for {wait} s)")
         self.dock_raw, self.dock_eff = raw, eff
         b = st["panels"]["bottom"]
         self.posture = (bool(b["on"]), int(b["transform"]), st.get("posture"))
@@ -971,9 +1001,31 @@ class Daemon:
         return None, "keyboard detached" if pos == 0 else "dock mode off"
 
     # -- state changes ------------------------------------------------------------
+    def refresh_osk_strip(self):
+        """Put the osk strip's top edge under the keyboard as it really is (yoga-osk.height), unless
+        strip.osk.y is set in the user's config. -> True if the strip moved."""
+        if not self.cfg.get("_osk_auto"):
+            return False
+        top = osk_strip_top()
+        y = self.cfg["strip"]["osk"]["y"]
+        if top is None or abs(float(y[0]) - top) < 1e-6:
+            return False
+        log(f"osk strip starts at {top} (keyboard height from yoga-osk; was {y[0]})")
+        self.cfg["strip"]["osk"]["y"] = [top, y[1]]
+        return True
+
     def apply(self, now):
         key, why = self.desired()
         self.reason = why
+        moved = key == "osk" and self.refresh_osk_strip()
+        if moved and self.active is not None and self.active.key == "osk":
+            try:
+                self.active.set_key("osk")
+                self.publish()
+            except Exception as ex:
+                log(f"strip change failed: {ex}; restarting")
+                self.deactivate("strip change failed")
+            return
         if self.active is None:
             if key is not None and now >= self.retry_at:
                 self.activate(key, why)
@@ -1353,6 +1405,19 @@ def selftest():
     check("a finger that predates the drop stays ignored", pad.count() == 0)
     s.down(0, 3000, fy); s.syn()
     check("... and a new touch works again", pad.count() == 1)
+
+    # 9b. after a drop the slot is re-read from the device (the kernel sends ABS_MT_SLOT only on change)
+    pad, scr, r, s = fresh()
+    r.resync_slot = lambda: 4
+    s.down(1, 3000, fy); s.syn()
+    s.dropped(); s.syn()
+    check("the slot is resynced when the drop ends", r.slot == 4)
+    r.feed(e.EV_ABS, e.ABS_MT_TRACKING_ID, 77); r.feed(e.EV_ABS, e.ABS_MT_POSITION_X, 3000)
+    r.feed(e.EV_ABS, e.ABS_MT_POSITION_Y, fy); s.syn()
+    check("... so a contact without a slot event lands in it", 4 in r.contacts and 1 not in r.contacts)
+    r.resync_slot = lambda: 1 / 0
+    s.dropped(); s.syn()
+    check("a failing resync keeps the old slot", r.slot == 4)
 
     # 10. more fingers than the pad has slots: the extra ones are ignored, no crash
     pad, scr, r, s = fresh()

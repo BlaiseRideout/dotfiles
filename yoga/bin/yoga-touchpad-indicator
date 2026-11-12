@@ -17,6 +17,7 @@ preloads libgtk-layer-shell, which has to be loaded before libwayland-client.
                          the monitor whose description contains 0x4182)
 """
 import json
+import math
 import os
 import sys
 
@@ -25,7 +26,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import GLib, Gdk, Gtk, GtkLayerShell  # noqa: E402
+from gi.repository import GLib, Gdk, Gio, Gtk, GtkLayerShell  # noqa: E402
 import cairo  # noqa: E402
 
 BOTTOM_DESC = os.environ.get("YOGA_TOUCHPAD_DESC", "0x4182")
@@ -83,6 +84,14 @@ class Indicator(Gtk.Window):
         # click-through: an empty input region
         self.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
 
+    @staticmethod
+    def rounded_rect(cr, x, y, rw, rh):
+        cr.new_sub_path()
+        for cx, cy, a0 in ((x + rw - RADIUS, y + RADIUS, -90), (x + rw - RADIUS, y + rh - RADIUS, 0),
+                           (x + RADIUS, y + rh - RADIUS, 90), (x + RADIUS, y + RADIUS, 180)):
+            cr.arc(cx, cy, RADIUS, a0 * math.pi / 180, (a0 + 90) * math.pi / 180)
+        cr.close_path()
+
     def on_draw(self, _w, cr):
         w, h = self.get_allocated_width(), self.get_allocated_height()
         cr.set_operator(cairo.OPERATOR_SOURCE)
@@ -90,11 +99,7 @@ class Indicator(Gtk.Window):
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
         x, y, rw, rh = LINE / 2, LINE / 2, w - LINE, h - LINE
-        cr.new_sub_path()
-        for cx, cy, a0 in ((x + rw - RADIUS, y + RADIUS, -90), (x + rw - RADIUS, y + rh - RADIUS, 0),
-                           (x + RADIUS, y + rh - RADIUS, 90), (x + RADIUS, y + RADIUS, 180)):
-            cr.arc(cx, cy, RADIUS, a0 * 3.14159265 / 180, (a0 + 90) * 3.14159265 / 180)
-        cr.close_path()
+        self.rounded_rect(cr, x, y, rw, rh)
         cr.set_source_rgba(*FILL)   # semi-transparent grey pad
         cr.fill_preserve()
         cr.set_source_rgba(1, 1, 1, 0.45)
@@ -107,11 +112,7 @@ class Indicator(Gtk.Window):
                     cr.save()
                     cr.rectangle(bx0, top, bx1 - bx0, y + rh - top + LINE)
                     cr.clip()
-                    cr.new_sub_path()
-                    for cx, cy, a0 in ((x + rw - RADIUS, y + RADIUS, -90), (x + rw - RADIUS, y + rh - RADIUS, 0),
-                                       (x + RADIUS, y + rh - RADIUS, 90), (x + RADIUS, y + RADIUS, 180)):
-                        cr.arc(cx, cy, RADIUS, a0 * 3.14159265 / 180, (a0 + 90) * 3.14159265 / 180)
-                    cr.close_path()
+                    self.rounded_rect(cr, x, y, rw, rh)
                     cr.set_source_rgba(*FILL_PRESSED)
                     cr.fill()
                     cr.restore()
@@ -184,6 +185,8 @@ def main():
         sys.exit("no display")
     ind = None
     mtime = [None]
+    active = [False]      # the last strip.json said active (read only when the file changed)
+    pmt = [None]
 
     def tick():
         nonlocal ind
@@ -191,27 +194,27 @@ def main():
             mt = os.stat(STATE).st_mtime_ns
         except OSError:
             mt = None
-        if mt == mtime[0] and (ind is None) == (not read_state().get("active")):
+        if mt == mtime[0] and (ind is None) == (not active[0]):
             return True
         mtime[0] = mt
         st = read_state()
-        if st.get("active"):
+        active[0] = bool(st.get("active"))
+        if active[0]:
             mon = find_monitor(display)
             if mon is None:
                 return True
             if ind is None:
                 ind = Indicator(mon)
+                pmt[0] = None      # (a new window shows the buttons held now)
             ind.place(st["x"], st["y"], buttons=st.get("buttons"))
             ind.show_all()
+            tick_pressed()
         elif ind is not None:
             ind.destroy()
             ind = None
         return True
 
-    pmt = [None]
-
     def tick_pressed():
-        # fast poll of a tiny file: button feedback has to feel immediate
         if ind is None:
             return True
         try:
@@ -223,8 +226,26 @@ def main():
             ind.set_pressed(read_pressed())
         return True
 
-    GLib.timeout_add(250, tick)
-    GLib.timeout_add(20, tick_pressed)
+    # inotify (Gio) on the directory: both files are replaced by rename (os.replace), so a
+    # watch on the files themselves would follow the old inode. The poll below is only a
+    # slow safety net (the directory may not exist yet when this starts).
+    def on_change(_mon, f, other, _ev):
+        names = {x.get_basename() for x in (f, other) if x is not None}
+        if os.path.basename(STATE) in names:
+            tick()
+        if os.path.basename(PRESSED) in names:
+            tick_pressed()
+
+    monitors = []
+    try:
+        m = Gio.File.new_for_path(os.path.dirname(STATE)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        m.connect("changed", on_change)
+        monitors.append(m)
+    except GLib.Error as ex:
+        print(f"yoga-touchpad-indicator: no inotify watch ({ex}); polling", file=sys.stderr)
+
+    GLib.timeout_add(2000, tick)
+    GLib.timeout_add(2000, tick_pressed)
     tick()
     Gtk.main()
 

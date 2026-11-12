@@ -40,7 +40,7 @@ two buttons, marked on the outline by a line and a divider: **left** of the midd
 `BTN_RIGHT`. The pad is the rest of the strip. A finger that starts in the bar holds its button until that finger
 lifts (sliding off changes nothing), so a thumb can hold the left button while another finger drags on the pad. Two
 fingers on one button keep it down until both lift. Held buttons are released on every path that lifts touches
-(strip change, USB drop, `SYN_DROPPED`, shutdown).
+(strip change, USB drop, `SYN_DROPPED`, shutdown). After a `SYN_DROPPED` the router re-reads the device's current slot (`ABS_MT_SLOT`), since the kernel only reports a slot when it changes.
 
 It is **one device**: the buttons are keys on "Yoga Virtual Touchpad" itself (the pad advertises `BTN_LEFT` and
 `BTN_RIGHT`; `INPUT_PROP_BUTTONPAD` stays off). libinput therefore sees an ordinary touchpad with physical buttons,
@@ -54,7 +54,7 @@ pad with a left button is tapping off, but Hyprland sets `tap_to_click` itself (
 |---|---|
 | keyboard near the hinge (`keyboard_position` 1) | the front part, y 0.615-1.0 (the keyboard edge measures ~0.63 and a finger centre reads ~5 mm short of the real edge) |
 | keyboard at the front edge (2) | near the hinge, y 0.06-0.45 (starts below the bar) |
-| on-screen keyboard visible, undocked | y 0.475-1.0 (keyboard + pad fill the screen) |
+| on-screen keyboard visible, undocked | y from just under the keyboard (its real height, written by `yoga-osk` to `$XDG_RUNTIME_DIR/yoga-osk.height`, plus 6 px; about 0.605) to 1.0, unless `strip.osk.y` is set in the config |
 | forced on, nothing else | front strip |
 
 Suspended in tablet/tent (one screen), when the bottom panel is off or rotated (book), or when `touchpad_ok`
