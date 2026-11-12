@@ -209,9 +209,9 @@ def s_pen(w):
         w.run(0.05)
     check(w.state("top"), "stays off while the pen keeps reporting")
     w.feed(pen_report(20, False))
-    w.run(0.3)
+    w.run(palm.PEN_TAIL * 0.5)
     check(w.state("top"), "still off inside the tail")
-    w.run(0.5)
+    w.run(palm.PEN_TAIL * 0.5 + 0.2)
     check(not w.state("top"), "back on after the tail")
 
 

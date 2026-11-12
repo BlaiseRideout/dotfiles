@@ -62,6 +62,7 @@ JUMP = _f("YOGA_PALM_JUMP", 1500)
 HOLD = _f("YOGA_PALM_HOLD_MS", 600) / 1000
 SILENCE = _f("YOGA_PALM_SILENCE_MS", 5000) / 1000
 USE_PEN = os.environ.get("YOGA_PALM_PEN", "1") == "1"
+STALL_S = 0.05   # a hyprctl call slower than this counts as a read stall
 PEN_TAIL = _f("YOGA_PALM_PEN_TAIL_MS", 250) / 1000
 RATE = _f("YOGA_PALM_RATE_HZ", 125)
 
@@ -186,6 +187,14 @@ class Node:
         self.pen_in = in_range
         self.pen_hold = now + (PEN_WATCHDOG if in_range else PEN_TAIL)
 
+    def stall(self, now):
+        """The daemon was not reading (a slow hyprctl call) and the kernel keeps only 64 reports
+        of the hidraw, so frames were lost that are not the palm's doing: forget the density seen
+        so far and judge a contact again only after a fresh window."""
+        self.times.clear()
+        if self.down:
+            self.down_since = max(self.down_since, now)
+
     def _latch(self, now, why):
         if not self.latched:
             self.latched = True
@@ -232,16 +241,25 @@ class Palm:
             self.nodes[PEN_IDS[buf[0]]].feed_pen(now, p)
         return None
 
+    def stall(self, now):
+        for n in self.nodes.values():
+            n.stall(now)
+
     def want(self, now):
         return {name: n.update(now) for name, n in self.nodes.items()}
 
 
 # -- finding and talking to things ------------------------------------------------------------
+STABLE_LINK = "/dev/input/yoga-touch-raw"
+
+
 def find_hidraw():
     """The touch interface's hidraw node: USB 17ef:6161, and the one whose descriptor has the touch
     report ids (the device has five HID interfaces)."""
     if os.environ.get("YOGA_PALM_HIDRAW"):
         return os.environ["YOGA_PALM_HIDRAW"]
+    if os.path.exists(STABLE_LINK):       # made by yoga/udev/64-yoga-palm.rules
+        return STABLE_LINK
     for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         try:
             if "HID_ID=0003:000017EF:00006161" not in open(d + "/device/uevent").read():
@@ -290,7 +308,13 @@ class Daemon:
             due = (want != self.applied[name]) or (want and now - self.applied_at[name] >= REASSERT_S)
             if not due or now < self.next_try[name]:
                 continue
+            t_call = time.monotonic()
             ans = self.apply(name, want)
+            stalled = time.monotonic() - t_call
+            if stalled > STALL_S:
+                # hidraw buffers ~64 reports (~250 ms); a slow call loses frames that would
+                # look like a palm's missing frames
+                self.palm.stall(now + stalled)
             if ans in OK_ANSWERS:
                 self.applied[name] = want
                 self.applied_at[name] = now

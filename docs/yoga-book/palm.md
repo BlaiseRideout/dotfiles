@@ -37,7 +37,7 @@ repeats them 111 times a second.
 `yoga-palm` reads the raw reports (`/dev/input/yoga-touch-raw`, a hidraw node made readable for the seat's user by
 `yoga/udev/64-yoga-palm.rules`), keeps a detector per node, and calls `yoga_set_touch_suppressed(node, on)` in
 `yoga/hypr/yoga.lua` through `hyprctl repl`. That function disables the node's touchscreen (for the bottom node
-also the virtual touchscreen that carries its touches, [touchpad.md](touchpad.md)) and is honoured by every later
+also the virtual touchscreen that carries its touches, and the virtual touchpad, [touchpad.md](touchpad.md)) and is honoured by every later
 `yoga_apply_devices()`, so a posture change cannot switch it back on. The pen nodes are never touched.
 
 A node goes off when any of these holds:
@@ -47,7 +47,7 @@ A node goes off when any of these holds:
 | Density | < 0.6 of the frames arrive | after a contact has been watched for 160 ms; a finger measured 0.89-0.95 |
 | Jump | > 1500 units in one frame | one contact id teleporting; the fastest finger measured 700. Acts at once |
 | Firmware flag | `Confidence` = 0 | never seen, but honoured |
-| Pen | the stylus on that node is in range | reports `InRange`; off while hovering and 600 ms after it leaves |
+| Pen | the stylus on that node is in range | reports `InRange`; off while hovering and 250 ms after it leaves |
 
 The density rule runs on a timer, not just when a report arrives, because a resting palm is a contact that
 *stops* reporting: in a dry run, a palm gave a few reports as it landed, nothing while it rested, and a few more
@@ -91,7 +91,7 @@ Environment=YOGA_PALM_DENSITY=0.5
 | `YOGA_PALM_HOLD_MS` | 600 | keep the node off longer after a lift |
 | `YOGA_PALM_SILENCE_MS` | 5000 | same, when no lift report came (a resting palm is silent) |
 | `YOGA_PALM_PEN` | 1 | 0 = no pen rule |
-| `YOGA_PALM_PEN_TAIL_MS` | 600 | the pen rule's hold after the pen leaves |
+| `YOGA_PALM_PEN_TAIL_MS` | 250 | the pen rule's hold after the pen leaves |
 
 Not measured: a 5-finger gesture with fingertips (the whole-hand figure above is a flat hand). If hyprgrass
 gestures start getting swallowed, lower `YOGA_PALM_DENSITY` first.
