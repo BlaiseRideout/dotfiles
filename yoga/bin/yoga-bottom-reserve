@@ -29,7 +29,6 @@ Knobs: YOGA_RESERVE_DOCK=0 / YOGA_RESERVE_OSK=0 leave the dock / the on-screen k
 the decision; YOGA_RESERVE_HIDE_BAR=0 leaves the bar alone; YOGA_RESERVE_HIDE_DOCK=0 leaves the dock alone; YOGA_RESERVE_HIDE_NOTIFS=0 keeps notification toasts on the bottom screen while the on-screen keyboard shows. The bottom panel is the monitor
 whose description contains $YOGA_OSK_DESC (default 0x4182).
 """
-import json
 import os
 import selectors
 import signal
@@ -156,13 +155,25 @@ def apply_notifs(hidden):
         names = [m["name"] for m in (d if isinstance(d, list) else []) if m["name"] != out and not m.get("disabled")]
         if not names:
             return True     # nowhere else to show them: leave it
-    value = "[" + ", ".join(f'"{n}"' for n in names) + "]" if hidden else orig
-    try:
-        p = subprocess.run(["noctalia", "msg", "config-set", "notification.monitors", value],
-                           capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    ok = p.returncode == 0 and "error" not in (p.stdout + p.stderr).lower()
+    # (config-get prints TOML, e.g. ['eDP-2']: parsed and written back in the double-quoted form)
+    if hidden:
+        want = names
+    else:
+        want = [x.strip().strip("'\"") for x in orig.strip()[1:-1].split(",") if x.strip()]
+    value = "[" + ", ".join(f'"{n}"' for n in want) + "]"
+    cur = config_get("notification.monitors")
+    if cur is not None and cur.startswith("[") and \
+            [x.strip().strip("'\"") for x in cur[1:-1].split(",") if x.strip()] == want:
+        ok = True       # already the target: no write
+    else:
+        ok = None
+    if ok is None:
+        try:
+            p = subprocess.run(["noctalia", "msg", "config-set", "notification.monitors", value],
+                               capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        ok = p.returncode == 0 and "error" not in (p.stdout + p.stderr).lower()
     if ok and not hidden:
         try:
             notif_saved_path().unlink()     # restored: the next hide records the then-current value
