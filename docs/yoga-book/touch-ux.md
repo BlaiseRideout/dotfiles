@@ -110,6 +110,10 @@ squeekboard was tried and dropped: it always opens on the first output and canno
   does **not** block it, so the OSK works with the keyboard in your lap or on a desk. The controller's own HID
   keyboard and virtual keyboards (keyd) don't count. To keep the OSK usable with a USB keyboard attached:
   `touch ~/.config/yoga/osk-with-keyboard`.
+  A refusal exits with status 3 (0 = done, 1 = failed); `yoga-osk-lockwatch` relies on it. `yoga-osk hide` takes the
+  same lock as `show`: a hide that arrives while the keyboard is starting waits for it (up to 2 s, then hides
+  anyway; a show that restarts wvkbd for another mode can take longer, and such a hide may still be missed). One `yoga_state.py osk-plan` call
+  decides allowed/float-or-dock/output/height for a show.
   The login screen has no on-screen keyboard (its compositor has no layer-shell or virtual-keyboard support).
 
 ## Launcher, clipboard, window switcher

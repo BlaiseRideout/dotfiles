@@ -7,7 +7,9 @@ the shell scripts yoga-osk and yoga-osk-lockwatch:
 
   python3 -I yoga_state.py show            # the published state, and whether it is fresh
   python3 -I yoga_state.py get want.osk_allowed   # one value (bool -> 1/0); exit 3 if no fresh state
+  python3 -I yoga_state.py get epoch want.osk_allowed   # several keys: one value per line, in order
   python3 -I yoga_state.py osk-allowed     # exit 0: the on-screen keyboard may be shown; 1: refused (reason on stdout)
+  python3 -I yoga_state.py osk-plan        # everything yoga-osk needs to show, as shell assignments (below)
   python3 -I yoga_state.py keyboard        # exit 0 and the name when a USB keyboard is connected, else exit 1
 
 Model and invariants: docs/yoga-book/state-machine.md. Nothing here touches the
@@ -19,7 +21,9 @@ file), YOGA_STATE_FILE (the published state), XDG_RUNTIME_DIR.
 import glob
 import json
 import os
+import shlex
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -126,6 +130,16 @@ def hypr_json(what):
         return None
     finally:
         s.close()
+
+
+def hypr_repl(code, timeout=8):
+    """Run Lua in Hyprland's REPL (`hyprctl repl`). -> (ok, text): text is the stripped
+    stdout+stderr, or the error when hyprctl cannot be run / times out."""
+    try:
+        r = subprocess.run(["hyprctl", "repl", code], capture_output=True, text=True, timeout=timeout, env=hypr_env())
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        return False, str(ex)
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()
 
 
 # A wired keyboard the user can type on without the on-screen one: any USB keyboard, but not
@@ -364,6 +378,89 @@ class Consumer:
 
 
 # =============================================================================
+# What yoga-osk needs to show the keyboard, in one process
+# =============================================================================
+def osk_allowed_reason():
+    """-> (allowed, reason). Fresh state: its decision; otherwise the plain rule on the raw
+    dock file. A connected USB keyboard refuses either way."""
+    st = read_state()
+    if st is not None:
+        if not dig(st, "want.osk_allowed"):
+            return False, "the keyboard is docked" if dig(st, "dock.eff") else "no screen is lit"
+    elif read_dock_raw():
+        return False, "the keyboard is docked"
+    kb = external_keyboard()
+    if kb:
+        return False, f"a USB keyboard is connected: {kb}"
+    return True, ""
+
+
+def _logical_size(m):
+    """(width, height) of a Hyprland monitor in logical px, as the compositor lays it out."""
+    w, h = m.get("width", 0), m.get("height", 0)
+    if m.get("transform", 0) % 2:
+        w, h = h, w
+    sc = m.get("scale", 1) or 1
+    return w / sc, h / sc
+
+
+def osk_plan(env=None):
+    """-> dict: allowed (0/1), reason, mode (dock|float), output, height (docked keyboard, logical
+    px, '' when unknown), panel_h (the output's logical height, '' when unknown). Same decisions
+    yoga-osk used to take with several forks: published state first, Hyprland's monitor list
+    (queried over its socket) when there is none. Env: YOGA_OSK_FORCE, YOGA_OSK_OUTPUT,
+    YOGA_OSK_HEIGHT, YOGA_OSK_DESC (default 0x4182), YOGA_TOP_DESC (default 0x4167)."""
+    env = os.environ if env is None else env
+    desc, top_desc = env.get("YOGA_OSK_DESC") or "0x4182", env.get("YOGA_TOP_DESC") or "0x4167"
+    ok, reason = osk_allowed_reason()
+    if env.get("YOGA_OSK_FORCE"):
+        ok, reason = True, ""
+    mons = hypr_json("monitors")
+    if mons is None:      # no command socket found (another environment, the tests' stub): ask hyprctl
+        try:
+            mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True,
+                                             timeout=3, env=hypr_env()).stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            mons = None
+    mons = [m for m in mons if isinstance(m, dict)] if isinstance(mons, list) else []
+
+    def named(d, enabled_only=False):
+        for m in mons:
+            if d in m.get("description", "") and not (enabled_only and m.get("disabled")):
+                return m
+        return None
+
+    st = read_state()
+    screens = dig(st, "screens") if st is not None else None
+    one = None
+    if screens == "single":
+        one = named(top_desc if dig(st, "panels.top.on") else desc)
+    elif screens not in ("dual", "none"):
+        lit = [m for m in mons if (desc in m.get("description", "") or top_desc in m.get("description", ""))
+               and not m.get("disabled")]
+        if len(lit) == 1:
+            one = lit[0]
+    if one is not None:
+        mode, mon = "float", one
+    else:
+        mode = "dock"
+        if env.get("YOGA_OSK_OUTPUT"):
+            mon = next((m for m in mons if m.get("name") == env["YOGA_OSK_OUTPUT"]), {"name": env["YOGA_OSK_OUTPUT"]})
+        else:
+            mon = named(desc, enabled_only=True) or {}
+    out = mon.get("name", "")
+    height = panel_h = ""
+    if "width" in mon:
+        lw, lh = _logical_size(mon)
+        panel_h = str(round(lh))
+        height = str(round(lw * 5.6 / 15))
+    if env.get("YOGA_OSK_HEIGHT"):
+        height = env["YOGA_OSK_HEIGHT"]
+    return {"allowed": "1" if ok else "0", "reason": reason, "mode": mode, "output": out,
+            "height": height if mode == "dock" else "", "panel_h": panel_h}
+
+
+# =============================================================================
 # Command line (for the shell scripts)
 # =============================================================================
 def _fmt(v):
@@ -387,24 +484,19 @@ def main(argv):
         st = read_state()
         if st is None:
             return 3
-        v = dig(st, argv[2])
-        print(_fmt(v) if not isinstance(v, (dict, list)) else json.dumps(v))
+        for key in argv[2:]:
+            v = dig(st, key)
+            print(_fmt(v) if not isinstance(v, (dict, list)) else json.dumps(v))
         return 0
     if cmd == "osk-allowed":
-        # fresh state: its decision. Otherwise the plain rule on the raw dock file.
-        st = read_state()
-        if st is not None:
-            ok = bool(dig(st, "want.osk_allowed"))
-            if not ok:
-                print("the keyboard is docked" if dig(st, "dock.eff") else "no screen is lit")
-                return 1
-        elif read_dock_raw():
-            print("the keyboard is docked")
-            return 1
-        kb = external_keyboard()
-        if kb:
-            print(f"a USB keyboard is connected: {kb}")
-            return 1
+        ok, reason = osk_allowed_reason()
+        if not ok:
+            print(reason)
+        return 0 if ok else 1
+    if cmd == "osk-plan":
+        # shell assignments for `eval`: plan_allowed, plan_reason, plan_mode, plan_output, plan_height, plan_panel_h
+        for k, v in osk_plan().items():
+            print(f"plan_{k}={shlex.quote(v)}")
         return 0
     if cmd == "keyboard":
         kb = external_keyboard()

@@ -27,6 +27,17 @@ state() { python3 -I "$here/yoga_state.py" "$@" 2>/dev/null; }
 show() {
   if [ "$mode" = always ]; then YOGA_OSK_FORCE=1 "$bin/yoga-osk" show; else "$bin/yoga-osk" show; fi
 }
+# show it and say what happened; yoga-osk exits 3 when it refuses (docked / USB keyboard), which must not count as shown
+try_show() {
+  show; local rc=$?
+  case $rc in
+    0) shown=1; say "on-screen keyboard shown" ;;
+    3) say "on-screen keyboard not shown: refused (the keyboard is docked or a USB keyboard is connected)" ;;
+    *) say "on-screen keyboard not shown: yoga-osk show failed (exit $rc)" ;;
+  esac
+}
+# epoch and whether the keyboard is allowed: one call
+snapshot() { { read -r epoch; read -r allowed; } < <(state get epoch want.osk_allowed); }
 
 # Suspend: the machine locks and goes to sleep, and this loop wakes up several seconds "later" than
 # it asked to. A keyboard shown right then (or still up from before) was made for outputs that are
@@ -49,20 +60,20 @@ while sleep 1; do
         say "resumed while locking; waiting ${SETTLE}s for the panels"
         sleep "$SETTLE"; last=$(now)
       fi
-      say "locked: showing the on-screen keyboard"
-      show && shown=1
-      epoch=$(state get epoch); allowed=$(state get want.osk_allowed)
+      say "locked: asking for the on-screen keyboard"
+      try_show
+      snapshot
     elif [ "$gap" -gt 4 ]; then
       say "resumed while locked (asleep ${gap}s): restarting the on-screen keyboard"
       "$bin/yoga-osk" stop >/dev/null 2>&1
       sleep "$SETTLE"; last=$(now)
-      show && shown=1
-      epoch=$(state get epoch); allowed=$(state get want.osk_allowed)
+      try_show
+      snapshot
     else
       # still locked: bring it back after a posture/panel change or after the keyboard undocks
-      e=$(state get epoch); a=$(state get want.osk_allowed)
+      { read -r e; read -r a; } < <(state get epoch want.osk_allowed)
       if [ -n "$e" ] && { [ "$e" != "$epoch" ] || { [ "$a" = 1 ] && [ "$allowed" = 0 ]; }; }; then
-        "$bin/yoga-osk" status >/dev/null 2>&1 || { say "brought back after a posture/dock change"; show && shown=1; }
+        "$bin/yoga-osk" status >/dev/null 2>&1 || { say "brought back after a posture/dock change"; try_show; }
       fi
       epoch=$e allowed=$a
     fi
