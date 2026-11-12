@@ -3,14 +3,16 @@
 # and, above all, gets you out of a bad state. Notes: docs/yoga-book/touch-ux.md.
 #
 #   yoga-touch recover   # THE RESCUE: stop loading plugins, unload every plugin,
-#                        # reload the config, hide the OSK, reset the submap.
+#                        # reload the config, hide the OSK, reset the submap. Also
+#                        # stops yoga-touchpad and yoga-palm (enable starts them again).
 #                        # Bound to SUPER+CTRL+SHIFT+Escape. Works from a TTY or
 #                        # over SSH too (finds the running Hyprland itself), and
 #                        # without a running Hyprland it still sets the switch.
-#   yoga-touch enable    # lift the switch and load the plugins now
+#   yoga-touch enable    # lift the switch, load the plugins now, and start
+#                        # yoga-touchpad and yoga-palm again (recover stopped them)
 #   yoga-touch disable   # set the switch (plugins stay unloaded at every login)
 #   yoga-touch load      # autostart: load the plugins (hyprpm reload -n)
-#   yoga-touch update    # after a Hyprland upgrade: hyprpm update, then load
+#   yoga-touch update    # after a Hyprland upgrade: hyprpm update, then like enable
 #   yoga-touch status
 #
 # Two guards keep a broken plugin from locking you out of the session:
@@ -70,11 +72,13 @@ recover() {
   # the virtual touchpad grabs the bottom touchscreen: stop it first, which
   # hands the real screen back (the kernel also releases the grab if it dies)
   systemctl --user stop yoga-touchpad >/dev/null 2>&1 || true
-  pkill -u "$(id -u)" -f 'yoga-touchpad daemon' >/dev/null 2>&1 || true
+  # (a stray copy outside the unit: match the interpreter + script + subcommand, anchored, so an
+  # editor with the script open is left alone)
+  pkill -u "$(id -u)" -f '^[^ ]*python[0-9.]* [^ ]*/yoga-touchpad daemon( |$)' >/dev/null 2>&1 || true
   # and the palm daemon, which switches touchscreens off by itself; the reload below
   # brings them back, and it must not switch them off again (`systemctl --user start yoga-palm`)
   systemctl --user stop yoga-palm >/dev/null 2>&1 || true
-  pkill -u "$(id -u)" -f 'yoga-palm' >/dev/null 2>&1 || true
+  pkill -u "$(id -u)" -f '^[^ ]*python[0-9.]* [^ ]*/yoga-palm watch( |$)' >/dev/null 2>&1 || true
   if ! find_instance; then
     note "plugins switched off" "no running Hyprland found; the next login starts without plugins"
     return 0
@@ -97,15 +101,23 @@ recover() {
 # Hyprland and writes its state through sudo (password), so this cannot be fixed unattended at
 # login or from a pacman hook; instead say so loudly. Fix: `yoga-touch update` in a terminal
 # (add/enable are in `yoga-touch update` too).
-hyprpm_ensure() {
-  local out
-  out=$(hyprpm reload -n 2>&1)
+# Runs `hyprpm reload -n` ONCE (it also reloads the config per plugin), shows its output and
+# does the notice from it.
+hyprpm_load() {
+  local out rc
+  out=$(hyprpm reload -n 2>&1); rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
   if printf '%s' "$out" | grep -qi 'headers are not up-to-date\|headers version mismatch\|cannot find headers'; then
     note "gestures are off: hyprgrass is out of date" "run 'yoga-touch update' in a terminal (Hyprland was upgraded)"
   fi
+  return $rc
 }
 
+# recover stops these two; bring them back (no-ops when already running or not installed)
+start_helpers() { systemctl --user start yoga-touchpad yoga-palm >/dev/null 2>&1 || true; }
+
 load() {
+  local lrc=0
   if [ -e "$off" ]; then say "plugins switched off ($off); 'yoga-touch enable' lifts it"; return 0; fi
   if [ -e "$loading" ]; then
     note "plugins not loaded" "Hyprland died within 20 s of the last load; check ~/.cache/hyprland/hyprlandCrashReport*.txt, then 'yoga-touch enable'"
@@ -122,16 +134,16 @@ load() {
   ( sleep 20; hyprctl version >/dev/null 2>&1 && rm -f "$loading" ) >/dev/null 2>&1 &
   disown
   if [ -n "${YOGA_HYPRGRASS_SO:-}" ]; then
-    hyprctl plugin load "$YOGA_HYPRGRASS_SO"
+    hyprctl plugin load "$YOGA_HYPRGRASS_SO"; lrc=$?
   elif command -v hyprpm >/dev/null; then
-    hyprpm_ensure
-    hyprpm reload -n
+    hyprpm_load; lrc=$?
   else
     rm -f "$loading"
     note "hyprpm is not installed" "see docs/yoga-book/touch-ux.md (sudo pacman -S hyprpm cmake glm)"
     return 1
   fi
-  settle_reload
+  settle_reload   # (its status is not the load's)
+  return "${lrc:-0}"
 }
 
 # The touch controller drops off USB and comes back three times, 20 s apart, in the first minute
@@ -164,14 +176,14 @@ settle_reload() {
 case "${1:-status}" in
   recover) recover ;;
   disable) mkdir -p "$state"; : > "$off"; say "switched off for every login; 'yoga-touch recover' also unloads what is loaded now" ;;
-  enable)  rm -f "$off" "$loading"; load ;;
+  enable)  rm -f "$off" "$loading"; load; rc=$?; start_helpers; exit $rc ;;
   load)    load ;;
   update)
     command -v hyprpm >/dev/null || { say "hyprpm is not installed"; exit 1; }
     hyprpm update || exit 1
     hyprpm list 2>&1 | grep -q hyprgrass || yes | hyprpm add https://github.com/horriblename/hyprgrass || exit 1
     hyprpm enable hyprgrass || exit 1
-    rm -f "$off" "$loading"; load ;;
+    rm -f "$off" "$loading"; load; rc=$?; start_helpers; exit $rc ;;
   status)
     [ -e "$off" ] && echo "switch: OFF (plugins.off exists)" || echo "switch: on"
     [ -e "$loading" ] && echo "crash guard: loading marker present (set $(date -d @"$(cat "$loading")" +%T))" || echo "crash guard: clear"
