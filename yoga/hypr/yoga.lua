@@ -549,7 +549,14 @@ return function(host)
     -- every time a key was tapped. While the panel is reserved, watch for that and put the
     -- pointer back where it was on the top panel (where it was left, not the nearest point).
     local yoga_cursor_last   -- the last pointer position seen off the bottom panel
-    hl.timer(function()
+    -- Only runs while reserved: created stopped, started by yoga_set_reserved(true), stopped on
+    -- release (Timer:set_enabled). If the API refuses, it just keeps running; the callback
+    -- already does nothing when not reserved.
+    local cursor_timer
+    local function cursor_timer_enable(on)
+        if cursor_timer then pcall(function() cursor_timer:set_enabled(on) end) end
+    end
+    cursor_timer = hl.timer(function()
         if not yoga_bottom_reserved then yoga_cursor_last = nil; return end
         local top, bottom = yoga_panels()
         if not (top and bottom and top.enabled and bottom.enabled) then return end
@@ -566,6 +573,8 @@ return function(host)
             yoga_cursor_last = { x = c.x, y = c.y }
         end
     end, { timeout = 60, type = "repeat" })
+    cursor_timer_enable(false)
+    local reserved_rule_monitor   -- bottom monitor the RESERVED_WS rule was last added for
 
     function yoga_set_reserved(on)
         on = on and true or false
@@ -586,12 +595,16 @@ return function(host)
             yoga_reserved_moved = { ids = ids, active = bottom.active_workspace and bottom.active_workspace.id }
             keep_cursor_off_bottom()
             yoga_bottom_reserved = true
+            cursor_timer_enable(true)
             yoga_layout()   -- park the panel out of the pointer's reach
             -- Give the bare screen a workspace of its own first. Left to itself Hyprland makes it
             -- the next free number (11, 12, ...), a new one each time, and those turned up in the
             -- bar and in the workspace keys. A named workspace has no number, so it is neither.
-            hl.workspace_rule({ workspace = "name:" .. RESERVED_WS, monitor = bottom.name,
-                                default_name = cfg.bar.workspace_dot or "", persistent = false })
+            if reserved_rule_monitor ~= bottom.name then   -- once per monitor name, rules do not pile up
+                hl.workspace_rule({ workspace = "name:" .. RESERVED_WS, monitor = bottom.name,
+                                    default_name = cfg.bar.workspace_dot or "", persistent = false })
+                reserved_rule_monitor = bottom.name
+            end
             hl.dispatch(hl.dsp.focus({ workspace = "name:" .. RESERVED_WS }))
             host.place_workspaces("none")   -- the numbered rules now point 9 and 10 at the top panel
             for _, id in ipairs(ids) do
@@ -611,6 +624,7 @@ return function(host)
         end
 
         yoga_bottom_reserved = false
+        cursor_timer_enable(false)
         yoga_layout()       -- and back in its place
         local st = yoga_reserved_moved
         yoga_reserved_moved = nil
@@ -905,6 +919,10 @@ return function(host)
             -- the virtual touchscreen made by yoga-touchpad: same panel, same
             -- transform; a 4th field replaces the name prefix
             { T.virtual_bottom, bottom_panel, T.transform_bottom, "", "bottom" },
+            -- the virtual touchpad (the strip of the bottom screen): a palm on the strip would
+            -- move the pointer / tap. No transform; natural scroll is set here so applying
+            -- it never undoes the other.
+            { "yoga-virtual-touchpad", bottom_panel, nil, "", "bottom", { natural_scroll = true } },   -- 6th: pad
         }
         -- Palm suppression: yoga/bin/yoga-palm (docs/yoga-book/palm.md) switches a touchscreen
         -- node off while it sees a palm or the pen near it. Kept here, not just applied once, so
@@ -926,6 +944,14 @@ return function(host)
         -- bound to their panel.
         local function apply_device(d, plan)
             local panel = plan[d[2]]
+            if d[6] then
+                -- a pad (relative pointer, no output or transform of its own): only enabled
+                -- and its extra settings
+                local pad = { name = d[1], enabled = not (d[5] and yoga_touch_suppressed[d[5]]) }
+                for k, v in pairs(d[6]) do pad[k] = v end
+                hl.device(pad)
+                return
+            end
             local spec = { name = (d[4] or prefix) .. d[1], output = output_of(descs[d[2]]),
                            enabled = panel.on and not (d[5] and yoga_touch_suppressed[d[5]]) }
             if d[3] ~= nil then
@@ -941,10 +967,6 @@ return function(host)
         function yoga_apply_devices()
             local plan = yoga_plan(yoga_posture)
             for _, d in ipairs(map) do apply_device(d, plan) end
-            -- the virtual touchpad made by yoga-touchpad: natural (inverted) two-finger
-            -- scrolling, for this pad only (a global input.natural_scroll would flip the
-            -- mice too)
-            hl.device({ name = "yoga-virtual-touchpad", natural_scroll = true })
         end
         M.apply_devices = yoga_apply_devices
 

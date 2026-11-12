@@ -120,6 +120,14 @@ devices = {}
 check(yoga_set_touch_suppressed("bottom", true) == "suppressed", "suppress bottom")
 check(last_enabled(prefix .. "touchscreen-bottom") == false, "the bottom touchscreen is switched off")
 check(last_enabled(cfg.touch.virtual_bottom) == false, "... and so is the virtual touchscreen carrying its touches")
+check(last_enabled("yoga-virtual-touchpad") == false, "... and the virtual touchpad")
+yoga_apply_devices()
+check(last_enabled("yoga-virtual-touchpad") == false, "a re-apply keeps the virtual touchpad off while suppressed")
+do
+    local ns
+    for i = #devices, 1, -1 do if devices[i].name == "yoga-virtual-touchpad" then ns = devices[i].natural_scroll break end end
+    check(ns == true, "the virtual touchpad keeps natural_scroll in the same spec")
+end
 check(yoga_set_touch_suppressed("top", false) == "released", "release top")
 check(last_enabled(prefix .. "touchscreen-top") == true, "the top touchscreen is back on")
 yoga_set_touch_suppressed("bottom", false)
@@ -131,6 +139,19 @@ yoga_set_posture({ posture = "tablet", arrange = "stack", pid = 1,
 yoga_set_touch_suppressed("top", true)
 yoga_set_touch_suppressed("top", false)
 check(last_enabled(prefix .. "touchscreen-top") == false, "releasing the palm hold does not light a panel that is off")
+
+-- 8. the reserved workspace's rule is added once, not on every reserve
+do
+    local n, real = 0, hl.workspace_rule
+    hl.workspace_rule = function(r) n = n + 1 end
+    yoga_set_posture(nil)
+    for _ = 1, 3 do
+        yoga_set_reserved(true)
+        yoga_set_reserved(false)
+    end
+    hl.workspace_rule = real
+    check(n == 1, "reserving three times adds the workspace rule exactly once (" .. n .. ")")
+end
 
 print(fails == 0 and "lua ok" or ("lua: " .. fails .. " failed"))
 os.exit(fails == 0 and 0 or 1)

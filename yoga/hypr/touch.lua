@@ -23,14 +23,13 @@ local home = os.getenv("HOME")
 -- `home-manager switch` has run, use the checkout (yoga/bin) so the rescue bind
 -- still works
 local bin = os.getenv("YOGA_TOUCH_BIN") or (home .. "/.local/bin")
-if not io.open(bin .. "/yoga-touch", "r") then bin = host.dir .. "/bin" end
-local state_dir = (os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")) .. "/yoga-touch"
-
 local function exists(path)
     local f = io.open(path, "r")
     if f then f:close() return true end
     return false
 end
+if not exists(bin .. "/yoga-touch") then bin = host.dir .. "/bin" end
+local state_dir = (os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")) .. "/yoga-touch"
 
 -- No hardware gate here: this file is only loaded by yoga.start(), i.e. when yoga.lua
 -- found a Yoga Book (DMI strings at the first load, panels or digitiser later). A gate on
@@ -174,7 +173,9 @@ local swipe_epoch, swipe_recent = 0, false
 function yoga_swipe_mark()
     swipe_epoch = swipe_epoch + 1
     swipe_recent = true
-    hl.timer(function() swipe_recent = false end, { timeout = 1500, type = "oneshot" })
+    local armed = swipe_epoch   -- an older timer must not clear a newer mark
+    hl.timer(function() if swipe_epoch == armed then swipe_recent = false end end,
+             { timeout = 1500, type = "oneshot" })
 end
 local WS_PATTERN = { kind = "swipe", fingers = 3, direction = "horizontal" }
 local BOOK_SWIPE_MIN = 30   -- the swipe's summed delta (the plugin's units: 300 = a screen width / 1)
@@ -235,22 +236,26 @@ end)
 -- switch can land on either side of the stray pinch), so three-finger pinches work again.
 -- The pinch acts only after that 0.3 s.
 local ws_epoch, ws_recent = 0, false
+local pinch_dir = (os.getenv("HOME") or "") .. "/.local/state/yoga-touch"
+local pinch_log = pinch_dir .. "/pinch.log"
+local function plog(msg)   -- what each recognised pinch did, for finding out why one did not
+    local f = io.open(pinch_log, "a")
+    if not f then return end
+    if f:seek("end") > 65536 then f:close(); f = io.open(pinch_log, "w") end   -- capped like gesture.log
+    if f then f:write(os.date("%H:%M:%S "), msg, "\n"); f:close() end
+end
 hl.on("workspace.active", function(ws)
-    if io.open((os.getenv("HOME") or "") .. "/.local/state/yoga-touch/pinch-debug") then
-        local f = io.open((os.getenv("HOME") or "") .. "/.local/state/yoga-touch/pinch.log", "a")
-        if f then f:write(os.date("%H:%M:%S "), "workspace.active ", tostring(type(ws) == "table" and ws.id or ws), "\n"); f:close() end
+    if exists(pinch_dir .. "/pinch-debug") then
+        plog("workspace.active " .. tostring(type(ws) == "table" and ws.id or ws))
     end
     ws_epoch = ws_epoch + 1
     ws_recent = true
-    hl.timer(function() ws_recent = false end, { timeout = 1000, type = "oneshot" })
+    local armed = ws_epoch   -- an older timer must not clear a newer switch
+    hl.timer(function() if ws_epoch == armed then ws_recent = false end end,
+             { timeout = 1000, type = "oneshot" })
 end)
 -- Called as `hyprctl eval 'yoga_pinch("out")'` (like yoga_win_step below: plain Lua function
 -- actions of hg.bind are not validated, a command is the proven way to run code from a gesture)
-local pinch_log = (os.getenv("HOME") or "") .. "/.local/state/yoga-touch/pinch.log"
-local function plog(msg)   -- what each recognised pinch did, for finding out why one did not
-    local f = io.open(pinch_log, "a")
-    if f then f:write(os.date("%H:%M:%S "), msg, "\n"); f:close() end
-end
 function yoga_pinch(dir)
     local e, early = ws_epoch, ws_recent
     local se, searly = swipe_epoch, swipe_recent
