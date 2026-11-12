@@ -248,17 +248,17 @@
     have=$(grep -o '"[0-9a-f]\{40\}"' /usr/include/hyprland/src/version.h | tr -d '"')
     run=$(hyprctl version -j 2>/dev/null | grep -o '"commit": *"[0-9a-f]*"' | grep -o '[0-9a-f]\{40\}')
     [ "$have" = "$run" ] || { echo "SKIP the running Hyprland is not the installed one: log out and in first"; exit 0; }
-    # nothing to do when hyprgrass is registered and the headers are fine
-    if hyprpm list 2>&1 | grep -q hyprgrass && ! hyprpm reload -n 2>&1 | grep -qi 'headers'; then exit 0; fi
+    # nothing to do when hyprgrass is registered and was built for the installed Hyprland. Side-effect
+    # free (`hyprpm reload` would load the plugin and reload the config): hyprpm keeps the hash of
+    # the headers it installed (Hyprland commit first, then the library versions) in
+    # /var/cache/hyprpm/$USER/state.toml. (A library-only bump is not seen here; `yoga-touch load`
+    # notices that at login.)
+    if hyprpm list 2>&1 | grep -q hyprgrass && grep -qs "hash = '$have" "/var/cache/hyprpm/$(id -un)/state.toml"; then exit 0; fi
     shim=$(mktemp -d); trap 'rm -rf "$shim"' EXIT
     printf '#!/bin/sh\nexec /usr/bin/sudo -S -p "" "$@" <<EOF\n$YOGA_BECOME_PASS\nEOF\n' > "$shim/sudo"
     chmod 700 "$shim/sudo"
     export PATH="$shim:$PATH"
-    hyprpm update >&2 || exit 1
-    hyprpm list 2>&1 | grep -q hyprgrass || yes | hyprpm add https://github.com/horriblename/hyprgrass >&2 || exit 1
-    hyprpm enable hyprgrass >&2 || exit 1
-    rm -f "$HOME/.local/state/yoga-touch/plugins.off"
-    "$touch" load >&2 || true
+    "$touch" update >&2 || exit 1
     echo UPDATED
   args:
     executable: /bin/bash
@@ -879,11 +879,21 @@
     - name: Re-sign the installed DKMS modules with it
       when: yoga_sb_dkms is changed
       ansible.builtin.shell: |
-        set -eu
-        dkms status | grep ': installed' | while IFS= read -r l; do
+        set -u
+        # No `dkms remove` first: a failed rebuild would leave the module uninstalled. build --force
+        # rebuilds and signs into the dkms tree, install --force then replaces the installed copy
+        # (the old, unsigned one stays in place if the build fails). One module failing does not
+        # stop the others; the task fails at the end naming them.
+        failed=""
+        while IFS= read -r l; do
           m=${l%%/*}; r=${l#*/}; v=${r%%,*}; k=$(echo "$r" | cut -d, -f2 | tr -d ' ')
-          dkms remove -m "$m" -v "$v" -k "$k" >/dev/null
-          dkms install -m "$m" -v "$v" -k "$k"
-        done
+          if dkms build --force -m "$m" -v "$v" -k "$k" >&2 && dkms install --force -m "$m" -v "$v" -k "$k" >&2; then
+            echo "re-signed $m/$v ($k)"
+          else
+            echo "FAILED to re-sign $m/$v ($k); its previous build is still installed" >&2
+            failed="$failed $m/$v($k)"
+          fi
+        done < <(dkms status | grep ': installed')
+        [ -z "$failed" ] || { echo "DKMS re-sign failed for:$failed" >&2; exit 1; }
       args:
         executable: /bin/bash
