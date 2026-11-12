@@ -129,6 +129,11 @@ edit `hypr/config.lua`.
 
 ## Testing without the session
 
+`yoga/tests/run-all` runs everything below in one go (the sims, the Lua test, syntax checks of the
+scripts, and that `yoga/keyd/yoga-bt-kb.conf` matches `gen.py`); quiet when all pass. To run it before
+every commit that touches `yoga/` or `docs/yoga-book/` (and an ansible syntax check when `ansible/` is
+staged): `ln -s ../../yoga/tests/pre-commit .git/hooks/pre-commit`.
+
 `python3 yoga/tests/state-sim.py` replays the dock / on-screen keyboard / posture scenarios (slides,
 docking with the keyboard up, posture changes, fold glitch, daemon restarts, reloads, resume, lock
 screen) against the real code with a fake dock file and stubbed `hyprctl`/`wvkbd`, and checks the

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Runs every offline check for the yoga tree. Quiet on success, tail of the output on failure.
+# Nothing here touches the live session (the sims use a scratch XDG_RUNTIME_DIR/HOME and stubs).
+set -u
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
+cd "$ROOT" || exit 1
+export PYTHONDONTWRITEBYTECODE=1
+start=$SECONDS
+fail=0
+out=$(mktemp); trap 'rm -f "$out"; rm -rf "${scratch:-}"' EXIT
+scratch=$(mktemp -d)
+
+suite() {   # name cmd...
+    local name=$1; shift
+    if "$@" >"$out" 2>&1; then
+        printf 'ok    %s\n' "$name"
+    else
+        printf 'FAIL  %s\n' "$name"; tail -n 25 "$out" | sed 's/^/      /'; fail=1
+    fi
+}
+
+pyfiles=(); bashfiles=()
+for f in yoga/bin/*; do
+    [ -f "$f" ] || continue
+    case "$(head -n1 "$f")" in
+        *python3*) pyfiles+=("$f") ;;
+        *bash*|'#!/bin/sh'*) bashfiles+=("$f") ;;
+    esac
+done
+bashfiles+=(yoga/wvkbd/build.sh yoga/secureboot/*.sh yoga/secureboot/yoga-sign-kernels)
+
+syntax_py() { for f in "${pyfiles[@]}"; do python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" || return 1; done; }
+syntax_sh() { for f in "${bashfiles[@]}"; do bash -n "$f" || { echo "$f"; return 1; }; done; }
+keyd() { python3 -I yoga/keyd/gen.py | diff -u yoga/keyd/yoga-bt-kb.conf -; }
+luat() {
+    local l; l=$(command -v luajit || command -v lua) || return 99
+    XDG_RUNTIME_DIR=$scratch HOME=$scratch YOGA_DIR=$scratch "$l" yoga/tests/yoga-lua-test.lua "$ROOT"
+}
+
+suite state-sim        python3 yoga/tests/state-sim.py
+suite touchpad-selftest python3 yoga/bin/yoga-touchpad selftest
+suite palm-sim         python3 yoga/tests/palm-sim.py
+if command -v luajit >/dev/null || command -v lua >/dev/null; then
+    suite yoga-lua-test luat
+else
+    echo "skip  yoga-lua-test (no lua/luajit)"
+fi
+suite "python syntax (${#pyfiles[@]})" syntax_py
+suite "bash syntax (${#bashfiles[@]})" syntax_sh
+suite keyd-generated   keyd
+
+printf '%s in %ss\n' "$([ $fail = 0 ] && echo 'all passed' || echo 'FAILED')" "$((SECONDS - start))"
+exit $fail
