@@ -159,6 +159,19 @@ def load_config():
 OSK_GAP_PX = 6      # between the on-screen keyboard's bottom edge and the strip (0.598 -> 0.605 of 900)
 
 
+def bottom_logical_height():
+    """The bottom monitor's logical height in the transform-0 orientation, or None if unknown."""
+    try:
+        d = yoga_state.hypr_json("monitors")
+        for m in d if isinstance(d, list) else []:
+            if os.environ.get("YOGA_OSK_DESC", "0x4182") in m.get("description", "") and not m.get("disabled"):
+                # (hyprctl reports the mode's own size: the transform-0 orientation)
+                return float(m["height"]) / float(m.get("scale") or 1)
+    except Exception:
+        pass
+    return None
+
+
 def osk_strip_top():
     """The osk strip's top edge (fraction of the panel's height), from the keyboard yoga-osk
     started: $XDG_RUNTIME_DIR/yoga-osk.height holds "<keyboard height> <panel height>" in
@@ -167,6 +180,9 @@ def osk_strip_top():
         h, ph = (float(v) for v in (runtime_dir() / "yoga-osk.height").read_text().split()[:2])
     except (OSError, ValueError):
         return None
+    cur = bottom_logical_height()
+    if cur is not None and abs(cur - ph) > 1:
+        return None     # laid out for a different panel orientation (stale file)
     top = (h + OSK_GAP_PX) / ph if ph > 0 else 0
     return round(top, 4) if 0.2 < top < 0.9 else None
 
@@ -838,6 +854,8 @@ class Active:
                 self.buttons.lift_all()         # a held button goes down with the old device
             self.pad.close()
             self.pad = make_pad(self.cfg, self.src, rect)
+            if self.cfg["hyprland"]["poke"]:
+                hypr_poke()     # (Hyprland finds the new device and binds it to the bottom panel)
             if self.buttons is not None:
                 self.buttons.out = self.pad.out
             self.router.pad = self.pad

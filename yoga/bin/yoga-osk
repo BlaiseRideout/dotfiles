@@ -64,9 +64,8 @@ top_desc=${YOGA_TOP_DESC:-0x4167}
 mode_file=${XDG_RUNTIME_DIR:-/tmp}/yoga-osk.mode
 height_file=${XDG_RUNTIME_DIR:-/tmp}/yoga-osk.height
 lock_file=${XDG_RUNTIME_DIR:-/tmp}/yoga-osk.lock
+hide_req=${XDG_RUNTIME_DIR:-/tmp}/yoga-osk.hide-req      # touched by every hide; a show removes it when it starts
 here=$(dirname "$(readlink -f "$0")")
-# the shared state (yoga/bin/yoga_state.py): `state get KEY` prints one value, exit 3 without a fresh one
-state() { python3 -I "$here/yoga_state.py" "$@" 2>/dev/null; }
 
 pid() { pgrep -x -u "$(id -u)" "$bin" | head -n1; }
 running() { [ -n "$(pid)" ]; }
@@ -100,7 +99,10 @@ start() {
   fi
   local out mode h
   [ -n "${planned:-}" ] || load_plan
-  if [ "$plan_mode" = float ]; then mode="float:$plan_output"; else mode="dock:$plan_output"; fi
+  h=${plan_height:-$height}; h=${h:-538}
+  # (the dock key carries the height and the panel height: a changed plan, e.g. the bottom panel
+  # rotated in book posture and back, restarts wvkbd and rewrites $height_file)
+  if [ "$plan_mode" = float ]; then mode="float:$plan_output"; else mode="dock:$plan_output:$h:${plan_panel_h:-}"; fi
   if running; then
     [ "$(cat "$mode_file" 2>/dev/null)" = "$mode" ] && return 0
     stop_wvkbd; sleep 0.2   # laid out for different screens: start afresh
@@ -110,7 +112,6 @@ start() {
   if [ "$plan_mode" = float ]; then
     args=(--hidden -H "$((float_height + 60))" -L "$float_height" --non-exclusive --fn "Sans 14")
   else
-    h=${plan_height:-$height}; h=${h:-538}
     args=(--hidden -H "$h" -L "$h" --fixed --fn "Sans 14")
     if [ "$position" = top ]; then
       args+=(--top)
@@ -178,12 +179,25 @@ refuse_docked() {
 # the state-changing commands run one at a time
 take_lock() { exec 9>"$lock_file"; flock -w "${1:-10}" 9 || { echo "yoga-osk: busy" >&2; exit 1; }; }
 
+# a hide that arrived while this show was running is honoured: hide again. The marker is removed by
+# show_checked right after it takes the lock, so any marker seen later was made after the show began
+# (no timestamps to compare). A hide that comes with no show in progress leaves a marker that the next
+# show deletes at its start.
+apply_pending_hide() {
+  [ -e "$hide_req" ] || return 0
+  running && { kill -USR1 "$(pid)" 2>/dev/null; wait_for hidden; }
+  return 0
+}
+
 # show it, and put it away again if the physical keyboard docked while it came up
 show_checked() {
+  rm -f "$hide_req"   # (the lock is held by the caller)
   start || return 1
   visible || { kill -USR2 "$(pid)"; wait_for visible; }
+  apply_pending_hide
   # (only a keyboard we just started took long enough for a dock to race us)
   if [ -n "${launched:-}" ] && blocked_now; then kill -USR1 "$(pid)" 2>/dev/null; wait_for hidden; fi
+  apply_pending_hide    # (once more before the lock goes: the layer may have mapped late)
   return 0
 }
 
@@ -200,9 +214,12 @@ case "${1:-toggle}" in
   hide)
     # under the lock, so a hide cannot land between a show's `start` and its USR2 and be lost
     # (the keyboard would then appear anyway). Hiding is never refused: if the lock stays busy, hide anyway.
-    exec 9>"$lock_file"; flock -w 2 9   # (yoga-posture gives this command 5 s)
-    # (checked after the lock: a show that finished while we waited gets hidden too)
-    running && visible && kill -USR1 "$(pid)"; exit 0 ;;
+    # The request marker comes first: a show that holds the lock sees it (it removed any older one
+    # when it started) and hides again before it lets go.
+    : > "$hide_req"
+    exec 9>"$lock_file"; flock -w 2 9   # (yoga-posture and yoga-bottom-reserve give this command 5 s; the marker covers a slow show)
+    # (after the lock: a show that finished while we waited gets hidden too; USR1 on a hidden keyboard is harmless)
+    running && kill -USR1 "$(pid)"; exit 0 ;;
   start) take_lock; start ;;
   stop) take_lock; stop_wvkbd; exit 0 ;;
   autocorrect)
