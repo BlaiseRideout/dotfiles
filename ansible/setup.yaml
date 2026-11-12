@@ -16,6 +16,18 @@
 #   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto, nhuto-Mint)
 #   ansible-playbook setup.yaml -e t3code_update=true  # update the T3 Code AppImage (installed once, with the desktop apps)
 #
+# Tags, to run or skip a section (--tags yoga, --skip-tags gaming,sway-build):
+#   packages    the system package installs/upgrade (and the Yoga's, which are one pacman call)
+#   yoga        everything in yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
+#   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's and the Yoga's)
+#   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
+#   nix         Nix, flakes and the Home Manager switch
+# Per-task timings print at the
+# end of every run (ansible.cfg, profile_tasks).
+#
+#   ansible-playbook setup.yaml -e hm_fast=true        # skip the Home Manager switch (the slowest task) when
+#                                                      # the dotfiles checkout is unchanged since the last one
+#
 # It asks for the sudo password once. Safe to re-run; on pacman each run also
 # upgrades the system (installing after a bare `pacman -Sy` risks a partial
 # upgrade).
@@ -24,6 +36,7 @@
 # -e hm_config=<name> (e.g. laptop). See flake.nix.
 
 - hosts: computers
+  gather_subset: min   # all that is used: hostname, pkg_mgr, user_id, env, architecture
   vars:
     desktop: sway          # sway | openbox
     # Hyprland next to Sway. apt: from Nix, with build/hyprland/system-setup.sh
@@ -56,6 +69,10 @@
     bibata_version: v2.0.7
     bibata_url: "https://github.com/ful1e5/Bibata_Cursor/releases/download/{{ bibata_version }}/Bibata-Modern-Ice.tar.xz"
     hm_config: "{{ ansible_facts['user_id'] }}@{{ ansible_facts['hostname'] }}"
+    # true: skip the Home Manager switch (a Nix evaluation, the slowest task) when HEAD, the
+    # tracked-file diff and hm_config match the last successful switch run with this. Off by
+    # default, because a re-run then also repairs links and files changed outside the repo.
+    hm_fast: false
     dotfiles: "{{ ansible_facts['env']['HOME'] }}/.dotfiles"
     dotfiles_repo: https://github.com/BlaiseRideout/dotfiles.git
     nix: /nix/var/nix/profiles/default/bin/nix
@@ -362,10 +379,12 @@
          + (hyprland_packages if hyprland | bool and pkg_mgr == 'pacman' else [])
          + (noctalia_packages if noctalia | bool else [])
          + (build_packages if build_sway | bool and pkg_mgr == 'apt' else [])
-         + (waybar_build_packages if build_waybar | bool and pkg_mgr == 'pacman' else []) }}
+         + (waybar_build_packages if build_waybar | bool and pkg_mgr == 'pacman' else [])
+         + (app_packages.pacman if apps | bool and pkg_mgr == 'pacman' else []) }}
 
   tasks:
     - name: Check the variables
+      tags: [ always ]
       ansible.builtin.assert:
         that:
           - desktop in ['sway', 'openbox']
@@ -381,30 +400,36 @@
     # --- System (root) ---------------------------------------------------------
 
     - name: Install packages (apt)
+      tags: [ packages ]
       when: pkg_mgr == 'apt'
       become: true
       ansible.builtin.apt:
         update_cache: true
+        cache_valid_time: 3600   # one apt update an hour, not one per run
         name: "{{ packages }}"
 
     - name: Upgrade the system (pacman)
+      tags: [ packages ]
       when: pkg_mgr == 'pacman'
       become: true
       community.general.pacman:
         update_cache: true
         upgrade: true
 
+    # No update_cache: the upgrade above just synced the databases. The desktop apps'
+    # repo packages (app_packages.pacman) are in this list too, one pacman call for all.
     - name: Install packages (pacman)
+      tags: [ packages ]
       when: pkg_mgr == 'pacman'
       become: true
       community.general.pacman:
-        update_cache: true
         name: "{{ packages }}"
 
     # CachyOS installs Vim by default; vi and vim open Neovim instead. The links
     # are in /usr/local/bin, ahead of /usr/bin, so they still win if a package
     # brings Vim back.
     - name: Remove Vim (pacman)
+      tags: [ packages ]
       when: pkg_mgr == 'pacman'
       become: true
       community.general.pacman:
@@ -493,6 +518,7 @@
             state: absent
 
         - name: Add the Spotify repository
+          register: spotify_repo
           ansible.builtin.deb822_repository:
             name: spotify
             uris: https://repository.spotify.com
@@ -503,6 +529,7 @@
         - name: Install apps from apt
           ansible.builtin.apt:
             update_cache: true
+            cache_valid_time: "{{ 0 if spotify_repo is changed else 3600 }}"   # the new repo needs an update
             name: "{{ app_packages.apt }}"
 
         - name: Check installed packages
@@ -529,10 +556,8 @@
     - name: Install desktop apps (pacman)
       when: apps | bool and pkg_mgr == 'pacman'
       block:
-        - name: Install apps from the repos
-          become: true
-          community.general.pacman:
-            name: "{{ app_packages.pacman }}"
+        # The repo packages (app_packages.pacman, paru included) are installed with
+        # the others in "Install packages (pacman)".
 
         # Only touch paru when an app is missing or has a newer AUR version (paru -Qua
         # just asks the AUR; it builds nothing), like Waybar's build stamp
@@ -649,12 +674,6 @@
             return_content: true
           register: t3code_latest
 
-        - name: Make sure ~/.local/bin exists
-          ansible.builtin.file:
-            path: "{{ ansible_facts['env']['HOME'] }}/.local/bin"
-            state: directory
-            mode: "0755"
-
         - name: Download the T3 Code AppImage
           when: t3code_latest is not skipped
           ansible.builtin.get_url:
@@ -706,12 +725,6 @@
     - name: Link fsearch into ~/.local/bin
       when: apps | bool
       block:
-        - name: Make sure ~/.local/bin exists
-          ansible.builtin.file:
-            path: "{{ ansible_facts['env']['HOME'] }}/.local/bin"
-            state: directory
-            mode: "0755"
-
         - name: Link fsearch to the FSearch Flatpak launcher
           ansible.builtin.file:
             src: /var/lib/flatpak/exports/bin/io.github.cboxdoerfer.FSearch
@@ -725,6 +738,7 @@
         shell: /usr/bin/zsh
 
     - name: Install Nix (multi-user)
+      tags: [ nix ]
       become: true
       ansible.builtin.shell: set -o pipefail; curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
       args:
@@ -732,6 +746,7 @@
         creates: "{{ nix }}"
 
     - name: Enable flakes
+      tags: [ nix ]
       become: true
       ansible.builtin.lineinfile:
         path: /etc/nix/nix.conf
@@ -740,6 +755,7 @@
       register: nix_conf
 
     - name: Restart the Nix daemon
+      tags: [ nix ]
       become: true
       ansible.builtin.systemd:
         name: nix-daemon
@@ -834,14 +850,38 @@
         state: directory
         mode: "0755"
 
+    # hm_fast=true only: the fingerprint of what the flake is built from (git HEAD, the
+    # tracked files' uncommitted changes, the config name) and the one recorded after the
+    # last switch run this way.
+    - name: Fingerprint the dotfiles for the Home Manager switch (hm_fast)
+      tags: [ nix ]
+      when: hm_fast | bool
+      ansible.builtin.shell: |
+        { git -C "{{ dotfiles }}" rev-parse HEAD; git -C "{{ dotfiles }}" diff HEAD; echo "{{ hm_config }}"; } | sha256sum | cut -d' ' -f1
+        cat "$HOME/.cache/ansible-hm-fingerprint" 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: hm_fp
+      changed_when: false
+
     # -b bak: existing files in the way are renamed to <name>.bak, not overwritten
     - name: Apply the Home Manager config
+      tags: [ nix ]
+      when: not (hm_fast | bool) or hm_fp.stdout_lines[0] != (hm_fp.stdout_lines[1] | default(''))
       ansible.builtin.command: >-
         {{ nix }} run home-manager -- switch -b bak --flake {{ dotfiles }}#{{ hm_config }}
       environment:
         PATH: "/nix/var/nix/profiles/default/bin:{{ ansible_facts['env']['PATH'] }}"
       register: hm
       changed_when: "'Activating' in hm.stdout"
+
+    - name: Record the dotfiles fingerprint of this Home Manager switch (hm_fast)
+      tags: [ nix ]
+      when: hm_fast | bool and hm is not skipped
+      ansible.builtin.copy:
+        content: "{{ hm_fp.stdout_lines[0] }}\n"
+        dest: "{{ ansible_facts['env']['HOME'] }}/.cache/ansible-hm-fingerprint"
+        mode: "0644"
 
     # Home Manager links/enables the unit; start it on this login too.
     - name: Start the shared SSH agent
@@ -882,6 +922,7 @@
     # at greetd start, so it applies at the next boot or `systemctl restart greetd`
     # (which ends the running session; not done here).
     - name: Give the login screen the Hyprland monitor layout
+      tags: [ greeter ]
       when: noctalia | bool and ansible_facts['hostname'] == 'nhuto'
       become: true
       ansible.builtin.copy:
@@ -900,7 +941,12 @@
 
     # --- Yoga Book 9i (everything in yoga.yaml) ---------------------------------------
     - name: Set up the Yoga Book 9i
-      ansible.builtin.include_tasks: yoga.yaml
+      tags: [ always ]   # the include itself always runs; yoga.yaml's sections carry their own tags, and
+                         # `apply` adds yoga to all of them (--skip-tags yoga skips the lot)
+      ansible.builtin.include_tasks:
+        file: yoga.yaml
+        apply:
+          tags: [ yoga ]
       when: ansible_facts['hostname'] == 'yoga-linux'
 
     - name: Set up Clip Studio Paint under Wine
@@ -994,47 +1040,33 @@
         remote_src: true
         creates: "{{ ansible_facts['env']['HOME'] }}/.local/share/icons/Bibata-Modern-Ice"
 
-    # sway.nix's machines open folders with xdg-open (sway's and Hyprland's $mod+e)
-    - name: Check the default file manager
-      when: desktop == 'sway'
-      ansible.builtin.command: xdg-mime query default inode/directory
-      register: file_manager
-      changed_when: false
-
-    - name: Make Nautilus the default file manager
-      when: desktop == 'sway' and file_manager.stdout != 'org.gnome.Nautilus.desktop'
-      ansible.builtin.command: xdg-mime default org.gnome.Nautilus.desktop inode/directory
-
-    # Video and image defaults. Only the mime types listed above are changed; the
-    # rest keep their defaults. Re-runs change nothing once they're set.
-    - name: Check the default video player
-      when: apps | bool
-      ansible.builtin.command: xdg-mime query default {{ item }}
-      loop: "{{ video_mimes }}"
-      register: video_defaults
-      changed_when: false
-
-    - name: Set the default video player
-      ansible.builtin.command: xdg-mime default {{ video_player }} {{ item.item }}
-      loop: "{{ video_defaults.results }}"
-      loop_control:
-        label: "{{ item.item }}"
-      when:
-        - apps | bool
-        - item.stdout != video_player
-
-    - name: Check the default image viewer
-      ansible.builtin.command: xdg-mime query default {{ item }}
-      loop: "{{ image_mimes }}"
-      register: image_defaults
-      changed_when: false
-
-    - name: Set the default image viewer
-      ansible.builtin.command: xdg-mime default {{ image_viewer }} {{ item.item }}
-      loop: "{{ image_defaults.results }}"
-      loop_control:
-        label: "{{ item.item }}"
-      when: item.stdout != image_viewer
+    # Default apps by MIME type, all checked and set in one shell: xdg-mime is a slow
+    # script, and a task per MIME type cost more in Ansible overhead than the work.
+    # sway.nix's machines open folders with xdg-open (sway's and Hyprland's $mod+e):
+    # Nautilus is the default file manager there. Video and image defaults: only the
+    # MIME types listed above are changed, the rest keep their defaults. Re-runs change
+    # nothing once they're set (the task reports the types it changed).
+    - name: Set the default file manager, video player and image viewer
+      vars:
+        mime_defaults: >-
+          {{ (['inode/directory org.gnome.Nautilus.desktop'] if desktop == 'sway' else [])
+             + (video_mimes | map('regex_replace', '$', ' ' ~ video_player) | list if apps | bool else [])
+             + (image_mimes | map('regex_replace', '$', ' ' ~ image_viewer) | list) }}
+      environment:
+        MIME_DEFAULTS: "{{ mime_defaults | join('\n') }}"
+      ansible.builtin.shell: |
+        set -eu
+        while read -r mime app; do
+          [ -n "$mime" ] || continue
+          if [ "$(xdg-mime query default "$mime")" != "$app" ]; then
+            xdg-mime default "$app" "$mime"
+            echo "set $mime"
+          fi
+        done <<< "$MIME_DEFAULTS"
+      args:
+        executable: /bin/bash
+      register: mime_set
+      changed_when: "'set ' in mime_set.stdout"
 
     - name: Install sway_auto_floating (floating rules)
       ansible.builtin.command: pipx install git+https://github.com/artemave/sway_auto_floating
@@ -1045,6 +1077,7 @@
     # --- Self-built Sway 1.11 (apt, build_sway=true) -------------------------------
 
     - name: Build Sway 1.11
+      tags: [ sway-build ]
       when: build_sway | bool
       block:
         - name: Fetch Sway sources
@@ -1091,6 +1124,7 @@
     # launch.sh prefers it over the system one
 
     - name: Build Waybar
+      tags: [ sway-build, waybar ]
       when: build_waybar | bool
       block:
         # force: build.sh patches a source file, which git would otherwise refuse to overwrite

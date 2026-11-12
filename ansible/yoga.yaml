@@ -43,6 +43,41 @@
     # yoga/greeter; docs/yoga-book/faceunlock.md). It falls back to the packaged greeter by
     # itself if the binary is unusable. Needs yoga_faceunlock_pam. Off: -e yoga_greeter_pr183=false
     yoga_greeter_pr183: true
+  tags: always
+
+# --- Packages: one pacman call for the whole file ---------------------------------
+# Each pacman task loads the package databases and sync state again, so every package
+# this file needs is installed here in one call (the same packages the per-section
+# tasks used to install, under the same switches). Sections skipped with --skip-tags
+# (gaming, greeter, secureboot) leave their packages out. The calls that only
+# build or configure stay with their sections below. Tagged `always` (plus `packages`):
+# a task with several tags is skipped when ANY of them is in --skip-tags, so tagging it
+# with every section's tag made `--skip-tags gaming` drop all the Yoga packages. With
+# `always` it runs for `--tags gaming` etc. and the conditions below drop the skipped
+# sections' packages; `--skip-tags packages` or `--skip-tags yoga` (the include's applied
+# tag) still skip it.
+- name: Install the Yoga Book packages
+  tags: [ always, packages ]
+  become: true
+  community.general.pacman:
+    name: "{{ yoga_pkgs }}"
+    state: present
+  when: yoga_pkgs | length > 0
+  vars:
+    yoga_pkgs: >-
+      {{ ([ 'dkms', 'linux-cachyos-headers' ] if yoga_kbdock | bool else [])
+         + ([ 'python-evdev' ] if yoga_touchpad | bool else [])
+         + ([ 'hyprpm', 'cmake', 'glm', 'meson', 'ninja', 'cpio', 'pkgconf', 'git', 'gcc', 'make',
+              'wayland', 'wayland-protocols', 'pango', 'cairo', 'libxkbcommon' ] if yoga_touch | bool else [])
+         + ([ 'greetd', 'noctalia-greeter' ] if noctalia | bool and pkg_mgr == 'pacman' and 'greeter' not in ansible_skip_tags else [])
+         + ([ 'nlohmann-json', 'stb' ] if noctalia | bool and pkg_mgr == 'pacman' and yoga_faceunlock_pam | default(true) | bool
+                                          and yoga_greeter_pr183 | bool and 'greeter' not in ansible_skip_tags else [])
+         + ([ 'keyd' ] if yoga_homerow_mods | bool else [])
+         + ([ 'steam', 'cachyos-gaming-meta', 'gamescope', 'mangohud', 'lib32-mangohud', 'vulkan-intel',
+              'lib32-vulkan-intel', 'xorg-xinput', 'evtest' ] if yoga_gaming | bool and 'gaming' not in ansible_skip_tags
+                 and lookup('ansible.builtin.file', '/etc/pacman.conf') is search('(?m)^\[multilib\]') else [])
+         + ([ 'sbsigntools', 'mokutil', 'refind', 'efibootmgr' ]
+              if yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman' and 'secureboot' not in ansible_skip_tags else []) }}
 
 # --- Yoga Book 9i keyboard dock (yoga_kbdock=true) --------------------------------
 # The in-tree lenovo-yb9-kbdock only accepts the Gen 10 (83KJ). This is a copy with
@@ -55,10 +90,6 @@
   when: yoga_kbdock | bool
   become: true
   block:
-    - name: Install DKMS and the kernel headers
-      community.general.pacman:
-        name: [ dkms, linux-cachyos-headers ]
-
     - name: Create the DKMS source directory
       ansible.builtin.file:
         path: "/usr/src/lenovo-yb9-kbdock-{{ kbdock_version }}"
@@ -128,11 +159,6 @@
   when: yoga_touchpad | bool
   become: true
   block:
-    - name: Install python-evdev
-      community.general.pacman:
-        name: python-evdev
-        state: present
-
     - name: Load the uinput module at boot
       ansible.builtin.copy:
         content: "uinput\n"
@@ -217,13 +243,6 @@
 #   hyprpm update && hyprpm add https://github.com/horriblename/hyprgrass \
 #     && hyprpm enable hyprgrass          (and again after every Hyprland upgrade:
 #     yoga-touch update; needs the sudo password, so not done by ansible)
-- name: Install the Yoga touch UX packages
-  when: yoga_touch | bool
-  become: true
-  community.general.pacman:
-    name: [ hyprpm, cmake, glm, meson, ninja, cpio, pkgconf, git, gcc, make, wayland, wayland-protocols, pango, cairo, libxkbcommon ]
-    state: present
-
 # hyprgrass (hyprpm) must be rebuilt for every Hyprland upgrade. hyprpm builds against the
 # RUNNING Hyprland and writes its state through its own `sudo` calls (password). So this runs as
 # the user, with a throwaway `sudo` shim first in PATH that feeds it the become password this play
@@ -319,13 +338,8 @@
 # already runs it is left alone (the tasks below add env vars to that line). Applies at
 # the next boot or `systemctl restart greetd` (which ends the running session). The
 # desktop (nhuto) keeps only its greeter.toml in setup.yaml; none of this runs there.
-- name: Install greetd and the Noctalia greeter
-  when: noctalia | bool and pkg_mgr == 'pacman'
-  become: true
-  community.general.pacman:
-    name: [greetd, noctalia-greeter]
-
 - name: Noctalia login screen (greetd)
+  tags: [ greeter ]
   when: noctalia | bool and pkg_mgr == 'pacman'
   become: true
   block:
@@ -376,13 +390,9 @@
 # (2026-11-07); the assets link and the pre-flight wrapper below now fall back to the packaged
 # greeter. Turn it off with -e yoga_greeter_pr183=false (also needs yoga_faceunlock_pam).
 - name: Greeter auto-start for face unlock (Yoga Book)
+  tags: [ greeter ]
   when: noctalia | bool and ansible_facts['hostname'] == 'yoga-linux' and pkg_mgr == 'pacman' and yoga_faceunlock_pam | default(true) | bool and yoga_greeter_pr183 | bool
   block:
-    - name: Install the greeter's extra build dependencies
-      become: true
-      community.general.pacman:
-        name: [nlohmann-json, stb]
-
     - name: Build the greeter with PR #183
       ansible.builtin.command: "{{ playbook_dir }}/../yoga/greeter/build-greeter.sh"
       register: yoga_greeter_build
@@ -425,6 +435,7 @@
             mode: "0755"
 
 - name: Remove the PR #183 greeter when it's not used
+  tags: [ greeter ]
   when: ansible_facts['hostname'] == 'yoga-linux' and not (yoga_faceunlock_pam | default(true) | bool and yoga_greeter_pr183 | bool)
   become: true
   ansible.builtin.file:
@@ -443,6 +454,7 @@
 # docs/yoga-book/hardware.md. Applies at the next boot or `systemctl restart
 # greetd` (which ends the running session; not done here).
 - name: Give the Yoga Book's login screen both panels, stacked
+  tags: [ greeter ]
   when: noctalia | bool and ansible_facts['hostname'] == 'yoga-linux'
   become: true
   vars:
@@ -492,6 +504,7 @@
 # above (NOCTALIA_GREETER_BIN is read by the session script). Applies at the next
 # boot or greetd restart.
 - name: Use a software cursor, and the PR #183 greeter, on the Yoga Book's login screen
+  tags: [ greeter ]
   when: noctalia | bool and ansible_facts['hostname'] == 'yoga-linux'
   become: true
   vars:
@@ -545,13 +558,6 @@
 # (yoga/keyd/yoga-bt-kb.conf, docs/yoga-book/homerow-mods.md). keyd only grabs the
 # keyboard named in the config's [ids] (17ef:616a), so other keyboards (ZMK boards with
 # the mods in firmware) are untouched. Off with -e yoga_homerow_mods=false.
-- name: Install keyd (Yoga Book home row mods)
-  when: yoga_homerow_mods | bool
-  become: true
-  community.general.pacman:
-    name: keyd
-    state: present
-
 - name: Install the Yoga keyboard's home row mods config
   when: yoga_homerow_mods | bool
   become: true
@@ -791,25 +797,14 @@
 # gamemode is left out on purpose: CachyOS's `game-performance` wrapper (cachyos-settings)
 # switches power-profiles-daemon to performance for the length of the game instead.
 # xorg-xinput and evtest are for checking pen pressure (clip-studio.md).
+# The gaming packages above are left out without [multilib] (so the rest of the Yoga packages still
+# install); this then fails with the reason.
 - name: Check that multilib is enabled (Yoga Book gaming)
+  tags: [ gaming ]
   when: yoga_gaming | bool
   ansible.builtin.command: grep -q '^\[multilib\]' /etc/pacman.conf
   changed_when: false
 
-- name: Install Steam and the CachyOS gaming stack (Yoga Book)
-  when: yoga_gaming | bool
-  become: true
-  community.general.pacman:
-    name:
-      - steam
-      - cachyos-gaming-meta
-      - gamescope
-      - mangohud
-      - lib32-mangohud
-      - vulkan-intel
-      - lib32-vulkan-intel
-      - xorg-xinput
-      - evtest
 
 # --- Yoga Book Secure Boot (docs/yoga-book/secureboot.md) -------------------------------
 # Only the repeatable, key-free parts. The one-off ESP work (Windows ESP: signed btrfs
@@ -819,15 +814,8 @@
 # signing drop-in are only installed once it exists, otherwise they would make every
 # kernel/DKMS update fail on a machine that is not set up for Secure Boot yet.
 #   ansible-playbook setup.yaml -e yoga_secureboot=false     # skip all of this
-- name: Install the Secure Boot tools (Yoga Book)
-  when: yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
-  become: true
-  community.general.pacman:
-    # sbsigntools: sbsign/sbverify; mokutil: MOK enrolment; refind: only its btrfs EFI driver
-    # (setup.sh signs and copies it to the Windows ESP). Never run refind-install.
-    name: [ sbsigntools, mokutil, refind, efibootmgr ]
-
 - name: Look for the Secure Boot signing key (Yoga Book)
+  tags: [ secureboot ]
   when: yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
   become: true
   ansible.builtin.stat:
@@ -836,6 +824,7 @@
   register: yoga_sb_keys
 
 - name: Say why the Secure Boot hook is skipped (Yoga Book)
+  tags: [ secureboot ]
   when:
     - yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
     - not (yoga_sb_keys.results | map(attribute='stat.exists') | list is all)
@@ -846,6 +835,7 @@
       does not carry the private key.
 
 - name: Install the kernel signing hook and the DKMS signing config (Yoga Book)
+  tags: [ secureboot ]
   when:
     - yoga_secureboot | default(true) | bool and pkg_mgr == 'pacman'
     - yoga_sb_keys.results | map(attribute='stat.exists') | list is all
