@@ -41,7 +41,6 @@ import glob
 import os
 import selectors
 import signal
-import subprocess
 import sys
 import time
 
@@ -62,7 +61,7 @@ JUMP = _f("YOGA_PALM_JUMP", 1500)
 HOLD = _f("YOGA_PALM_HOLD_MS", 600) / 1000
 SILENCE = _f("YOGA_PALM_SILENCE_MS", 5000) / 1000
 USE_PEN = os.environ.get("YOGA_PALM_PEN", "1") == "1"
-STALL_S = 0.05   # a hyprctl call slower than this counts as a read stall
+STALL_S = 0.05   # a Hyprland call slower than this counts as a read stall
 PEN_TAIL = _f("YOGA_PALM_PEN_TAIL_MS", 250) / 1000
 RATE = _f("YOGA_PALM_RATE_HZ", 125)
 
@@ -188,7 +187,7 @@ class Node:
         self.pen_hold = now + (PEN_WATCHDOG if in_range else PEN_TAIL)
 
     def stall(self, now):
-        """The daemon was not reading (a slow hyprctl call) and the kernel keeps only 64 reports
+        """The daemon was not reading (a slow Hyprland call) and the kernel keeps only 64 reports
         of the hidraw, so frames were lost that are not the palm's doing: forget the density seen
         so far and judge a contact again only after a fresh window."""
         self.times.clear()
@@ -279,12 +278,7 @@ def find_hidraw():
 
 def set_suppressed(node, on):
     """-> the answer of yoga_set_touch_suppressed(), or an error text."""
-    try:
-        p = subprocess.run(["hyprctl", "repl", f"return yoga_set_touch_suppressed('{node}', {'true' if on else 'false'})"],
-                           capture_output=True, text=True, timeout=8, env=yoga_state.hypr_env())
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return f"error: {e}"
-    return (p.stdout + p.stderr).strip()
+    return yoga_state.hypr_repl(f"return yoga_set_touch_suppressed('{node}', {'true' if on else 'false'})")[1]
 
 
 class Daemon:
@@ -325,7 +319,7 @@ class Daemon:
                 self.applied_at[name] = now
             else:
                 self.next_try[name] = now + RETRY_S
-                log(f"{name}: hyprctl said {ans or 'nothing'}; retrying")
+                log(f"{name}: Hyprland said {ans or 'nothing'}; retrying")
 
     def release_all(self):
         if self.dry:
@@ -411,10 +405,9 @@ class Daemon:
 
 
 def status():
-    p = subprocess.run(["hyprctl", "repl", 'local t = {} for k, v in pairs(yoga_touch_suppressed or {}) do t[#t+1] = k end '
-                        'table.sort(t) return "suppressed: " .. (#t > 0 and table.concat(t, ", ") or "none")'],
-                       capture_output=True, text=True, env=yoga_state.hypr_env())
-    print((p.stdout + p.stderr).strip() or "no answer from Hyprland")
+    out = yoga_state.hypr_repl('local t = {} for k, v in pairs(yoga_touch_suppressed or {}) do t[#t+1] = k end '
+                               'table.sort(t) return "suppressed: " .. (#t > 0 and table.concat(t, ", ") or "none")')[1]
+    print(out or "no answer from Hyprland")
     print(f"hidraw: {find_hidraw() or 'not found'}")
 
 

@@ -61,12 +61,7 @@ def log(msg):
 # -- actuators (replaced by the test harness) ------------------------------------------------
 def apply_reserved(on):
     """-> the answer of yoga_set_reserved(), or an error text."""
-    try:
-        p = subprocess.run(["hyprctl", "repl", f"return yoga_set_reserved({'true' if on else 'false'})"],
-                           capture_output=True, text=True, timeout=8, env=yoga_state.hypr_env())
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return f"error: {e}"
-    return (p.stdout + p.stderr).strip()
+    return yoga_state.hypr_repl(f"return yoga_set_reserved({'true' if on else 'false'})")[1]
 
 
 def bottom_output():
@@ -346,8 +341,7 @@ def main(argv):
         print("on-screen keyboard: " + ("visible" if yoga_state.dig(st, "osk.visible") else "hidden")
               + f" (held {yoga_state.dig(st, 'osk.held')}), screens {st.get('screens')}")
         print("wish: reserved={} bar_hidden={} dock_hidden={}".format(*wish(st)))
-        print("Lua: " + subprocess.run(["hyprctl", "repl", 'return "reserved=" .. tostring(yoga_bottom_reserved)'],
-                                       capture_output=True, text=True, env=yoga_state.hypr_env()).stdout.strip())
+        print("Lua: " + yoga_state.hypr_repl('return "reserved=" .. tostring(yoga_bottom_reserved)')[1])
         return 0
     if cmd in ("watch", "daemon"):
         Watcher().run()

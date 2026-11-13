@@ -188,7 +188,6 @@ SIGN_EVIDENCE_DEG = 40.0
 RESUME_GRACE_S = 10.0
 
 # --- plumbing ---------------------------------------------------------------
-HYPRCTL = "hyprctl"
 OSK = os.environ.get("YOGA_OSK_BIN") or str(Path.home() / ".local/bin/yoga-osk")
 UINPUT = "/dev/uinput"
 SWITCH_NAME = "Yoga Posture Tablet Mode Switch"
@@ -933,12 +932,7 @@ def hypr_repl(code, dry=False, timeout=8):
     if dry:
         log(f"[dry-run] hyprctl repl {code!r}")
         return True, "dry-run"
-    try:
-        p = subprocess.run([HYPRCTL, "repl", code], capture_output=True, text=True, timeout=timeout, env=hypr_env())
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, str(e)
-    out = (p.stdout + p.stderr).strip()
-    return (p.returncode == 0 and not out.startswith("error")), out
+    return yoga_state.hypr_repl(code, timeout=timeout)
 
 
 class TabletSwitch:

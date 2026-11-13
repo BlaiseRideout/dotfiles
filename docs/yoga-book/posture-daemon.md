@@ -74,7 +74,9 @@ Without the script: `hyprctl repl 'return yoga_set_posture(nil)'`. Overrides:
 
 `yoga_set_posture(spec)` in `yoga/hypr/yoga.lua` (through `hyprctl repl`) sets monitor rules, enables/disables a
 panel, rebinds touch devices (`yoga_apply_devices()`) and moves workspaces. Never use iio-hyprland or
-iio-sensor-proxy next to it. Hyprland 0.57's Lua config is why it's `hyprctl repl`/`eval`, not `keyword`.
+iio-sensor-proxy next to it. Hyprland 0.57's Lua config is why it's `hyprctl repl`/`eval`, not `keyword`. The daemons send the
+REPL code on Hyprland's command socket themselves (`repl <code>`, what `hyprctl repl` sends; `yoga_state.hypr_repl()`)
+and fall back to `hyprctl` only when there is no socket.
 
 ## Sensor frames (for porting to another unit)
 

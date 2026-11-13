@@ -36,7 +36,8 @@ repeats them 111 times a second.
 
 `yoga-palm` reads the raw reports (`/dev/input/yoga-touch-raw`, a hidraw node made readable for the seat's user by
 `yoga/udev/64-yoga-palm.rules`), keeps a detector per node, and calls `yoga_set_touch_suppressed(node, on)` in
-`yoga/hypr/yoga.lua` through `hyprctl repl`. That function disables the node's touchscreen (for the bottom node
+`yoga/hypr/yoga.lua` through Hyprland's REPL (sent on its command socket, ~0.1 ms, not a ~4 ms `hyprctl`
+fork: `yoga_state.hypr_repl()`). That function disables the node's touchscreen (for the bottom node
 also the virtual touchscreen that carries its touches, and the virtual touchpad, [touchpad.md](touchpad.md)) and is honoured by every later
 `yoga_apply_devices()`, so a posture change cannot switch it back on. The pen nodes are never touched.
 

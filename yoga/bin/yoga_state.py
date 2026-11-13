@@ -109,37 +109,62 @@ def hypr_env():
     return env
 
 
-def hypr_json(what):
-    """Query Hyprland's command socket directly (no hyprctl fork); None if unreachable."""
+class HyprUnreachable(OSError):
+    """Hyprland's command socket could not be reached: nothing was sent."""
+
+
+def hypr_request(cmd, timeout=1.0):
+    """One request on Hyprland's command socket (what hyprctl does, without the ~4 ms fork).
+    -> the raw answer. Raises HyprUnreachable when there is no socket or nobody accepts
+    (nothing was sent, so the caller may try hyprctl instead), OSError when it fails after
+    the request went out (it may have run: do not send it again)."""
     sig = hypr_env().get("HYPRLAND_INSTANCE_SIGNATURE")
     if not sig:
-        return None
+        raise HyprUnreachable("no Hyprland instance")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(1.0)
+    s.settimeout(timeout)
     try:
-        s.connect(str(runtime_dir() / "hypr" / sig / ".socket.sock"))
-        s.sendall(f"j/{what}".encode())
+        try:
+            s.connect(str(runtime_dir() / "hypr" / sig / ".socket.sock"))
+        except OSError as e:
+            raise HyprUnreachable(str(e)) from e
+        s.sendall(cmd.encode())
         buf = b""
         while True:
             chunk = s.recv(65536)
             if not chunk:
                 break
             buf += chunk
-        return json.loads(buf)
-    except (OSError, ValueError):
-        return None
+        return buf
     finally:
         s.close()
 
 
+def hypr_json(what):
+    """Query Hyprland's command socket directly (no hyprctl fork); None if unreachable."""
+    try:
+        return json.loads(hypr_request(f"j/{what}"))
+    except (OSError, ValueError):
+        return None
+
+
 def hypr_repl(code, timeout=8):
-    """Run Lua in Hyprland's REPL (`hyprctl repl`). -> (ok, text): text is the stripped
-    stdout+stderr, or the error when hyprctl cannot be run / times out."""
+    """Run Lua in Hyprland's REPL (what `hyprctl repl` does). -> (ok, text): text is the answer
+    (an error starts with "error"), or why it could not be asked. Over the socket when there is
+    one, else through hyprctl (another environment, the tests' stub)."""
+    try:
+        out = hypr_request("repl " + code, timeout).decode(errors="replace").strip()
+        return not out.startswith("error"), out
+    except HyprUnreachable:
+        pass
+    except OSError as ex:
+        return False, f"error: {ex}"
     try:
         r = subprocess.run(["hyprctl", "repl", code], capture_output=True, text=True, timeout=timeout, env=hypr_env())
     except (OSError, subprocess.TimeoutExpired) as ex:
-        return False, str(ex)
-    return r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()
+        return False, f"error: {ex}"
+    out = ((r.stdout or "") + (r.stderr or "")).strip()
+    return r.returncode == 0 and not out.startswith("error"), out
 
 
 # A wired keyboard the user can type on without the on-screen one: any USB keyboard, but not
