@@ -1155,15 +1155,17 @@ class Feeder(threading.Thread):
                       "want": {"osk_allowed": True, "reserved": False, "bar_hidden": False, "touchpad_ok": True, "screens": "dual"}}
         self.go = True
         self.lock = threading.Lock()
+        self.seq = 0             # like the daemon's: counts changes (yoga-osk-lockwatch reads it to skip unchanged states)
 
     def set(self, **kw):
         with self.lock:
             for k, v in kw.items():
                 self.state[k] = v
+            self.seq += 1
             self.write()
 
     def write(self):
-        d = dict(self.state, mono=REAL["monotonic"](), seq=0)
+        d = dict(self.state, mono=REAL["monotonic"](), seq=self.seq)
         yoga_state.write_json_atomic(self.path, d)
 
     def run(self):

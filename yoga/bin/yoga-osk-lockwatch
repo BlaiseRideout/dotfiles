@@ -41,6 +41,19 @@ try_show() {
 }
 # epoch and whether the keyboard is allowed: one call
 snapshot() { { read -r epoch; read -r allowed; } < <(state get epoch want.osk_allowed); }
+# The published state's writer and change counter, read without starting Python: while locked the
+# loop asks yoga_state.py again only when they moved (that is ~25 ms of CPU, every second otherwise).
+# Empty when there is no such file: then it is asked every time, as before.
+state_file=${YOGA_STATE_FILE:-${XDG_RUNTIME_DIR:-/run/user/$UID}/yoga/state.json}
+# Sets $key (no $(...): that would fork too).
+state_key() {
+  local j= pid
+  key=
+  read -rd '' j 2>/dev/null < "$state_file"
+  [[ $j =~ \"pid\":\ *([0-9]+) ]] || return 0
+  pid=${BASH_REMATCH[1]}
+  [[ $j =~ \"seq\":\ *([0-9]+) ]] && key=$pid:${BASH_REMATCH[1]}
+}
 
 # Suspend: the machine locks and goes to sleep, and this loop wakes up several seconds "later" than
 # it asked to. A keyboard shown right then (or still up from before) was made for outputs that are
@@ -52,19 +65,31 @@ now() { printf '%(%s)T' -1; }
 # a key was pressed on the on-screen keyboard since the lock appeared
 typed_since_lock() { local m; m=$(stat -c %Y "$typed_file" 2>/dev/null) && [ "$m" -ge "$locked_at" ]; }
 say() { echo "yoga-osk-lockwatch: $*" >&2; }
+# This runs every second for the whole session (Hyprland has no lock event to wait on), so the
+# loop itself starts no processes: the sleep is a read with a timeout on a pipe nobody writes to,
+# and a hyprlock once found is followed by its pid instead of a pgrep (one /proc scan per second
+# is left while unlocked).
+exec {tick}<> <(:)
+nap() { read -rt "$1" -u "$tick" _ || :; }
+lockpid=
+hyprlock_up() {
+  local comm
+  if [ -n "$lockpid" ] && read -r comm 2>/dev/null < "/proc/$lockpid/comm" && [ "$comm" = hyprlock ]; then return 0; fi
+  lockpid=$(pgrep -n -x -u "$UID" hyprlock) || { lockpid=; return 1; }
+}
 last=$(now)
-locked=0 locked_at=0 shown=0 was_visible=0 epoch= allowed=
-while sleep 1; do
+locked=0 locked_at=0 shown=0 was_visible=0 epoch= allowed= seen_key=
+while nap 1; do
   t=$(now); gap=$((t - last)); last=$t
-  if pgrep -x -u "$(id -u)" hyprlock >/dev/null; then
+  if hyprlock_up; then
     if [ $locked = 0 ]; then
       locked=1 locked_at=$t
       "$bin/yoga-osk" status >/dev/null 2>&1 && was_visible=1 || was_visible=0
       # let hyprlock put its surfaces up before ours goes above them
-      sleep 1
+      nap 1
       if [ $(( $(now) - t )) -gt 4 ]; then       # that second spanned a suspend
         say "resumed while locking; waiting ${SETTLE}s for the panels"
-        sleep "$SETTLE"; last=$(now)
+        nap "$SETTLE"; last=$(now)
       fi
       say "locked: asking for the on-screen keyboard"
       try_show
@@ -72,11 +97,14 @@ while sleep 1; do
     elif [ "$gap" -gt 4 ]; then
       say "resumed while locked (asleep ${gap}s): restarting the on-screen keyboard"
       "$bin/yoga-osk" stop >/dev/null 2>&1
-      sleep "$SETTLE"; last=$(now)
+      nap "$SETTLE"; last=$(now)
       try_show
       snapshot
     else
       # still locked: bring it back after a posture/panel change or after the keyboard undocks
+      state_key
+      [ -n "$key" ] && [ "$key" = "$seen_key" ] && continue
+      seen_key=$key
       { read -r e; read -r a; } < <(state get epoch want.osk_allowed)
       if [ -n "$e" ] && { [ "$e" != "$epoch" ] || { [ "$a" = 1 ] && [ "$allowed" = 0 ]; }; }; then
         "$bin/yoga-osk" status >/dev/null 2>&1 || { say "brought back after a posture/dock change"; try_show; }
