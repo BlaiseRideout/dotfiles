@@ -240,7 +240,8 @@ class World:
         self.reserved = False
         self.bar_hidden = False
         self.sim.events.pending = True
-        self.sim.grace_until = clock.t + (1.2 if self.sim.reserve_events else 10.5)
+        # with the event: within a tick; without it: the timers (the bar is Noctalia's side, timed longer)
+        self.sim.grace_until = clock.t + (1.2 if self.sim.reserve_events else reserve.NOCTALIA_REASSERT_S + 0.5)
 
 
 class FakeEvents:
@@ -971,7 +972,9 @@ def hyprland_reload():
     s.world.reload()
     s.events.pending = False                  # a reload whose event was missed
     s.run(11)
-    check(s.world.reserved and s.world.bar_hidden, "re-asserted by the 10 s timer without the event")
+    check(s.world.reserved, "the reserve re-asserted by the 10 s timer without the event")
+    s.run(50)                                 # Noctalia's side is timed at NOCTALIA_REASSERT_S (each write is a process)
+    check(s.world.reserved and s.world.bar_hidden, "the bar re-asserted by the 60 s timer without the event")
     s.world.hide_osk()
     s.run(3)
     finish(s)

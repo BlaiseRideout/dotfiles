@@ -42,6 +42,9 @@ import yoga_state   # noqa: E402
 
 TICK_S = 0.25
 REASSERT_S = 10.0       # a config reload resets the Lua side; the event below usually catches it first
+# Noctalia's side (bar, dock, toasts) is asserted again when Noctalia restarts (its socket is new),
+# on a Hyprland reload and otherwise this rarely: each write is a `noctalia msg` process (~25 ms of CPU)
+NOCTALIA_REASSERT_S = 60.0
 RETRY_S = 1.0
 OK_ANSWERS = ("reserved", "released", "unchanged")
 
@@ -105,8 +108,39 @@ def notif_saved_path():
     return yoga_state.runtime_dir() / "yoga-bottom-reserve.notification-monitors"
 
 
+def noctalia_sock():
+    return yoga_state.runtime_dir() / f"noctalia-{os.environ.get('WAYLAND_DISPLAY', 'wayland-1')}.sock"
+
+
+def noctalia_id():
+    """Which Noctalia is running: its socket's (inode, ctime), None without one. A restart makes a new one."""
+    try:
+        st = noctalia_sock().stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_ctime_ns
+
+
 def config_get(path):
-    """Noctalia's current value for `path` as text, or None."""
+    """Noctalia's current value for `path` as text, or None. Asked on its socket (one line in, the
+    same text `noctalia msg config-get` prints out), else through the CLI."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2.0)
+    try:
+        s.connect(str(noctalia_sock()))
+        s.sendall(f"config-get {path}\n".encode())
+        buf = b""
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        v = buf.decode(errors="replace").strip()
+        return v if v and not v.lower().startswith("error") else None
+    except OSError:
+        pass
+    finally:
+        s.close()
     try:
         p = subprocess.run(["noctalia", "msg", "config-get", path], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
@@ -259,6 +293,7 @@ class Watcher:
         self.notif_applied = None
         self.notif_due = 0.0
         self.asserted_at = 0.0
+        self.noctalia, self.noctalia_at = None, 0.0     # noctalia_id() and when its side was last asserted
 
     def tick(self, now, reassert=False):
         st = self.c.get(now)
@@ -267,8 +302,12 @@ class Watcher:
             hide_osk()      # the daemon would have; without it this is the safety net
         if reassert or now - self.asserted_at >= REASSERT_S:
             self.asserted_at = now
-            self.res_due = self.bar_due = self.dock_due = self.notif_due = 0.0
+            self.res_due = 0.0
             self.res_applied = None                 # yoga_set_reserved() answers "unchanged" when nothing is to do
+        nid = noctalia_id()
+        if reassert or nid != self.noctalia or now - self.noctalia_at >= NOCTALIA_REASSERT_S:
+            self.noctalia, self.noctalia_at = nid, now
+            self.bar_due = self.dock_due = self.notif_due = 0.0
             if bar_hidden:
                 self.bar_applied = None             # a reloaded bar comes back visible
             if hide_notifs:
