@@ -958,6 +958,7 @@ class Daemon:
         self.next_poll = 0.0
         self.osk = False
         self.posture = (True, 0, None)
+        self.osk_seen = None             # (yoga-osk.height mtime, posture) the osk strip was last fitted to
         self.touchpad_ok = True
         self.consumer = yoga_state.Consumer()
         self.source = "none"
@@ -1024,6 +1025,16 @@ class Daemon:
         strip.osk.y is set in the user's config. -> True if the strip moved."""
         if not self.cfg.get("_osk_auto"):
             return False
+        # only when the height file or the panel layout changed: osk_strip_top() asks Hyprland
+        # for its monitors, and this runs on every loop (~5 Hz) while the strip is in use
+        try:
+            mtime = (runtime_dir() / "yoga-osk.height").stat().st_mtime_ns
+        except OSError:
+            mtime = None
+        seen = (mtime, self.posture)
+        if seen == self.osk_seen:
+            return False
+        self.osk_seen = seen
         top = osk_strip_top()
         y = self.cfg["strip"]["osk"]["y"]
         if top is None or abs(float(y[0]) - top) < 1e-6:
