@@ -68,6 +68,7 @@ RATE = _f("YOGA_PALM_RATE_HZ", 125)
 PEN_WATCHDOG = 2.0       # a pen "in range" that stops reporting for this long is taken as gone
 JUMP_MAX_GAP = 0.05      # a jump only counts between two reports this close
 TICK_S = 0.05
+IDLE_TICK_S = 1.0        # nothing touching, nothing suppressed: only a report can change anything
 REASSERT_S = 5.0         # a config reload resets the Lua side
 RETRY_S = 1.0
 OK_ANSWERS = ("suppressed", "released", "unchanged")
@@ -252,6 +253,11 @@ class Palm:
     def want(self, now):
         return {name: n.update(now) for name, n in self.nodes.items()}
 
+    def idle(self, now):
+        """No contact, no latch and no pen hold on any node: until a report arrives, update()
+        has nothing to time out."""
+        return all(not n.down and not n.latched and now >= n.pen_hold for n in self.nodes.values())
+
 
 # -- finding and talking to things ------------------------------------------------------------
 STABLE_LINK = "/dev/input/yoga-touch-raw"
@@ -329,6 +335,14 @@ class Daemon:
                 self.apply(name, False)
                 self.applied[name] = False
 
+    def tick(self, now):
+        """How long the loop may wait for a report: TICK_S while a contact, a hold or a suppression
+        is being timed, IDLE_TICK_S when nothing is (the bound is only for SIGTERM, which does not
+        cut a select short)."""
+        if self.palm.idle(now) and not any(self.applied.values()):
+            return IDLE_TICK_S
+        return TICK_S
+
     def drain_notes(self, now):
         for n in self.palm.nodes.values():
             if self.verbose:
@@ -378,7 +392,7 @@ class Daemon:
                 sel.register(fd, selectors.EVENT_READ)
                 try:
                     while not stop:
-                        ready = sel.select(TICK_S)
+                        ready = sel.select(self.tick(time.monotonic()))
                         now = time.monotonic()
                         if ready:
                             try:
