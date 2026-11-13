@@ -13,8 +13,11 @@
 #   - the physical keyboard is undocked (it was hidden when it docked), or
 #   - a posture or panel change put it away (yoga-posture hides it on every one: it was laid
 #     out for the screens as they were, and without it a tablet could not be unlocked),
-# but not when you hide it yourself. It is hidden on unlock only if this script showed it and it
-# was not already open before the lock. YOGA_OSK_LOCK=always shows it regardless of the dock,
+# but not when you hide it yourself. It is hidden on unlock only if this script showed it, it
+# was not already open before the lock, and nothing was typed on it while locked: a password typed on
+# it means you are using it (no keyboard at hand), so it stays up; after a face unlock it goes away.
+# (The patched wvkbd touches $XDG_RUNTIME_DIR/yoga-osk.typed on every key press, yoga/wvkbd/build.sh;
+# an older build without it is hidden as before.) YOGA_OSK_LOCK=always shows it regardless of the dock,
 # =never turns this off.
 set -u
 mode=${YOGA_OSK_LOCK:-undocked}
@@ -44,15 +47,18 @@ snapshot() { { read -r epoch; read -r allowed; } < <(state get epoch want.osk_al
 # still waking up: it appeared, did not take touches and went away again (2026-11-07). So after a
 # resume it is stopped and shown fresh once the panels and the sensors have settled.
 SETTLE=${YOGA_OSK_RESUME_SETTLE:-6}
+typed_file=${XDG_RUNTIME_DIR:-/tmp}/yoga-osk.typed
 now() { printf '%(%s)T' -1; }
+# a key was pressed on the on-screen keyboard since the lock appeared
+typed_since_lock() { local m; m=$(stat -c %Y "$typed_file" 2>/dev/null) && [ "$m" -ge "$locked_at" ]; }
 say() { echo "yoga-osk-lockwatch: $*" >&2; }
 last=$(now)
-locked=0 shown=0 was_visible=0 epoch= allowed=
+locked=0 locked_at=0 shown=0 was_visible=0 epoch= allowed=
 while sleep 1; do
   t=$(now); gap=$((t - last)); last=$t
   if pgrep -x -u "$(id -u)" hyprlock >/dev/null; then
     if [ $locked = 0 ]; then
-      locked=1
+      locked=1 locked_at=$t
       "$bin/yoga-osk" status >/dev/null 2>&1 && was_visible=1 || was_visible=0
       # let hyprlock put its surfaces up before ours goes above them
       sleep 1
@@ -80,7 +86,10 @@ while sleep 1; do
   elif [ $locked = 1 ]; then
     say "unlocked"
     locked=0
-    if [ $shown = 1 ] && [ $was_visible = 0 ]; then "$bin/yoga-osk" hide; fi
+    if [ $shown = 1 ] && [ $was_visible = 0 ]; then
+      if typed_since_lock; then say "unlocked by typing on the on-screen keyboard: left up"
+      else "$bin/yoga-osk" hide; fi
+    fi
     shown=0
   fi
 done

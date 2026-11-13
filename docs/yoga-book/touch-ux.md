@@ -127,6 +127,8 @@ runs the app, so apps open on that screen. SUPER+d, SUPER+v, SUPER+Tab and the s
 
 - The keyboard can be used over the lock screen (`above_lock = 2` layer rule). `yoga-osk-lockwatch` raises it
   when hyprlock appears and the keyboard is undocked, and after a resume waits 6 s before showing a fresh one.
+  On unlock it puts away a keyboard it raised, unless you typed on it while locked (the password): then it
+  stays up. wvkbd touches `$XDG_RUNTIME_DIR/yoga-osk.typed` on every key press for this.
 - `scripts/lock.sh` on a Yoga: the password box only on the top panel when both are lit. It also feeds hyprlock
   upright `grim` screenshots for any panel rotated by a Hyprland transform; with the kernel flag the top panel's
   transform is 0, the stock background is upright (checked), and that part is dormant.

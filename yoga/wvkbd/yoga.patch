@@ -725,19 +725,21 @@ index 0000000..ba0942a
 +}
 +#endif
 diff --git a/keyboard.c b/keyboard.c
-index ea3be7e..dc35586 100644
+index ea3be7e..3dc2241 100644
 --- a/keyboard.c
 +++ b/keyboard.c
-@@ -5,6 +5,8 @@
+@@ -5,6 +5,10 @@
  #include <sys/mman.h>
  #include <ctype.h>
  #include <time.h>
 +#include <signal.h>
 +#include <unistd.h>
++#include <fcntl.h>
++#include <sys/stat.h>
  #include "keyboard.h"
  #include <linux/input-event-codes.h>
  
-@@ -23,6 +25,50 @@
+@@ -23,6 +27,64 @@
  #endif
  #include KEYMAP
  
@@ -751,10 +753,24 @@ index ea3be7e..dc35586 100644
 +}
 +static uint8_t vk_down[768 / 8];
 +static struct zwp_virtual_keyboard_v1 *vk_last;
++/* every key press touches $XDG_RUNTIME_DIR/yoga-osk.typed (its mtime is the time of the last one):
++ * yoga-osk-lockwatch leaves the keyboard up after an unlock that was typed on it */
++static void
++vk_stamp(void)
++{
++    static char path[256];
++    if (!path[0]) {
++        const char *dir = getenv("XDG_RUNTIME_DIR");
++        snprintf(path, sizeof path, "%s/yoga-osk.typed", dir ? dir : "/tmp");
++    }
++    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++    if (fd >= 0) { futimens(fd, NULL); close(fd); }
++}
 +static void
 +vk_key(struct zwp_virtual_keyboard_v1 *v, uint32_t t, uint32_t code, uint32_t state)
 +{
 +    vk_last = v;
++    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) vk_stamp();
 +    if (code < 768) {
 +        if (state == WL_KEYBOARD_KEY_STATE_PRESSED) vk_down[code / 8] |= 1 << (code % 8);
 +        else vk_down[code / 8] &= ~(1 << (code % 8));
@@ -788,7 +804,7 @@ index ea3be7e..dc35586 100644
  void
  kbd_switch_layout(struct kbd *kb, struct layout *l, size_t layer_index)
  {
-@@ -54,7 +100,7 @@ kbd_next_layer(struct kbd *kb, struct key *k, bool invert)
+@@ -54,7 +116,7 @@ kbd_next_layer(struct kbd *kb, struct key *k, bool invert)
          ((bool)kb->compose)) {
          // with modifiers ctrl/alt/altgr: switch to the first layer
          layer_index = 0;
@@ -797,7 +813,7 @@ index ea3be7e..dc35586 100644
      } else if ((kb->mods & Shift) || (kb->mods & CapsLock) || (invert)) {
          // with modifiers shift/capslock or invert set: switch to the previous
          // layout in the layer sequence
-@@ -73,7 +119,7 @@ kbd_next_layer(struct kbd *kb, struct key *k, bool invert)
+@@ -73,7 +135,7 @@ kbd_next_layer(struct kbd *kb, struct key *k, bool invert)
              }
              layer_index = layercount - 1;
          }
@@ -806,7 +822,7 @@ index ea3be7e..dc35586 100644
              kb->mods ^= Shift;
      } else {
          // normal behaviour: switch to the next layout in the layer sequence
-@@ -204,20 +250,40 @@ kbd_init(struct kbd *kb, struct layout *layouts, char *layer_names_list,
+@@ -204,20 +266,40 @@ kbd_init(struct kbd *kb, struct layout *layouts, char *layer_names_list,
      create_and_upload_keymap(kb, kb->layout->keymap_name, 0);
  }
  
@@ -851,7 +867,7 @@ index ea3be7e..dc35586 100644
              x = 0;
              rowwidth = 0.0;
              rowlength = kbd_get_row_length(k + 1);
-@@ -232,7 +298,7 @@ kbd_init_layout(struct layout *l, uint32_t width, uint32_t height)
+@@ -232,7 +314,7 @@ kbd_init_layout(struct layout *l, uint32_t width, uint32_t height)
                  x++;
              }
          }
@@ -860,7 +876,7 @@ index ea3be7e..dc35586 100644
          k++;
      }
  }
-@@ -277,6 +343,114 @@ kbd_get_layer_index(struct kbd *kb, struct layout *l)
+@@ -277,6 +359,114 @@ kbd_get_layer_index(struct kbd *kb, struct layout *l)
      return 0;
  }
  
@@ -975,7 +991,7 @@ index ea3be7e..dc35586 100644
  void
  zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t time, uint32_t mods, enum wl_keyboard_key_state state)
  {
-@@ -294,17 +468,44 @@ zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t
+@@ -294,17 +484,44 @@ zwp_virtual_keyboard_v1_key_mods(struct zwp_virtual_keyboard_v1 *vkbd, uint32_t
          zwp_virtual_keyboard_v1_key(vkbd, time, KEY_RIGHTALT, state);
  }
  
@@ -1027,7 +1043,7 @@ index ea3be7e..dc35586 100644
  
          if (kb->last_press->type == Copy) {
              if (kb->debug) fprintf(stderr, "release copy key (unlatch_shift=%d, mods=%d)\n", unlatch_shift, kb->mods);
-@@ -320,10 +521,13 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
+@@ -320,10 +537,13 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
                  zwp_virtual_keyboard_v1_key(kb->vkbd, time, KEY_TAB,
                                              WL_KEYBOARD_KEY_STATE_RELEASED);
              } else {
@@ -1044,7 +1060,7 @@ index ea3be7e..dc35586 100644
              }
          }
  
-@@ -349,6 +553,10 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
+@@ -349,6 +569,10 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
              zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, AltGr, WL_KEYBOARD_KEY_STATE_RELEASED);
          }
  
@@ -1055,7 +1071,7 @@ index ea3be7e..dc35586 100644
          if (unlatch_shift||unlatch_ctrl||unlatch_alt||unlatch_super||unlatch_altgr||unlatch_tab) {
              zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods, 0, 0, 0);
          }
-@@ -356,7 +564,7 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
+@@ -356,7 +580,7 @@ kbd_unpress_key(struct kbd *kb, uint32_t time)
          if (kb->compose >= 2) {
              kb->compose = 0;
              kbd_switch_layout(kb, kb->last_abc_layout, kb->last_abc_index);
@@ -1064,7 +1080,7 @@ index ea3be7e..dc35586 100644
              kbd_draw_layout(kb);
          } else {
              kbd_draw_key(kb, kb->last_press, Unpress);
-@@ -437,6 +645,15 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+@@ -437,6 +661,15 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
          }
      }
  
@@ -1080,7 +1096,7 @@ index ea3be7e..dc35586 100644
      switch (k->type) {
      case Code:
          if (k->code_mod) {
-@@ -458,12 +675,20 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+@@ -458,12 +691,20 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
              // shift space is tab
              zwp_virtual_keyboard_v1_key_mods(kb->vkbd, time, Shift, WL_KEYBOARD_KEY_STATE_RELEASED);
              zwp_virtual_keyboard_v1_modifiers(kb->vkbd, kb->mods ^ Shift, 0, 0, 0);
@@ -1104,7 +1120,7 @@ index ea3be7e..dc35586 100644
          }
          if (kb->print || kb->print_intersect)
              kbd_print_key_stdout(kb, k);
-@@ -473,7 +698,16 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+@@ -473,7 +714,16 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
              kb->compose++;
          }
          break;
@@ -1121,7 +1137,7 @@ index ea3be7e..dc35586 100644
          kb->mods ^= k->code;
          if (kb->mods & k->code) {
              if (kb->debug)
-@@ -507,6 +741,19 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+@@ -507,6 +757,19 @@ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
              kb->last_abc_layout = &kb->layouts[kb->layers[0]];
          }
          break;
@@ -1141,7 +1157,7 @@ index ea3be7e..dc35586 100644
      case Compose:
          // switch to the associated layout determined by the *next* keypress
          if (kb->compose == 0) {
-@@ -645,6 +892,16 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
+@@ -645,6 +908,16 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
  {
      const char *label = ((kb->mods & Shift)||((kb->mods & CapsLock) && 
          strlen(k->label) == 1 && isalpha(k->label[0]))) ? k->shift_label : k->label;
@@ -1158,7 +1174,7 @@ index ea3be7e..dc35586 100644
      if (kb->debug)
          fprintf(stderr, "Draw key +%d+%d %dx%d -> %s\n", k->x, k->y, k->w, k->h,
                  label);
-@@ -700,6 +957,15 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
+@@ -700,6 +973,15 @@ kbd_draw_key(struct kbd *kb, struct key *k, enum key_draw_type type)
      }
  }
  
@@ -1174,7 +1190,7 @@ index ea3be7e..dc35586 100644
  void
  kbd_draw_layout(struct kbd *kb)
  {
-@@ -716,13 +982,21 @@ kbd_draw_layout(struct kbd *kb)
+@@ -716,13 +998,21 @@ kbd_draw_layout(struct kbd *kb)
      }
  
      while (next_key->type != Last) {

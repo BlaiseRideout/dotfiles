@@ -35,6 +35,8 @@
 #   - --output NAME / $WVKBD_OUTPUT, so it opens on the bottom panel instead of on
 #     whatever monitor the compositor picks (also fixes wvkbd's size probe, which
 #     otherwise measures a different monitor and loops forever)
+#   - every key press touches $XDG_RUNTIME_DIR/yoga-osk.typed (mtime = the last one), so
+#     yoga-osk-lockwatch can tell an unlock typed on the keyboard from a face unlock
 #   - autocorrect (autocorrect.h): words typed are checked against a dictionary when a space, Enter
 #     or . , ; ! ? ) follows, and replaced by the most frequent word one edit away; backspace right
 #     after undoes it (and teaches the word). An Auto key toggles it, --words/--known/--ac-state
