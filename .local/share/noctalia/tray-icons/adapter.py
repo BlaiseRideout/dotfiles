@@ -22,7 +22,7 @@ PROPS = 'org.freedesktop.DBus.Properties'
 WATCHER = 'org.kde.StatusNotifierWatcher'
 ROOT = Path(__file__).resolve().parent
 adapters = {}
-ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom', 'antigravity'}
+ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom', 'antigravity', 'deluge'}
 
 
 def emit(path, interface, member, signature='', args=()):
@@ -48,6 +48,10 @@ def properties(kind, values):
         # Keep its tooltip but give the proxy a distinct ID and fallback title.
         values['Id'] = dbus.String('flat-videoconference')
         values['Title'] = dbus.String('Video conference')
+    if kind == 'deluge':
+        # Same reason: the hide entry for the original must not match the proxy.
+        values['Id'] = dbus.String('flat-torrent')
+        values['Title'] = dbus.String('Torrent client')
     return values
 
 
@@ -125,6 +129,8 @@ def discover():
                 kind = 'discord'
             elif lower_id.startswith('antigravity_status_icon_'):
                 kind = 'antigravity'
+            elif lower_id == 'deluge':
+                kind = 'deluge'
             elif lower_id == 'zoom' or str(values.get('Title', '')).lower() == 'zoom':
                 kind = 'zoom'
             else:
