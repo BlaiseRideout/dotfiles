@@ -22,7 +22,7 @@ PROPS = 'org.freedesktop.DBus.Properties'
 WATCHER = 'org.kde.StatusNotifierWatcher'
 ROOT = Path(__file__).resolve().parent
 adapters = {}
-ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom', 'antigravity', 'deluge'}
+ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom', 'antigravity', 'deluge', 'tailscale'}
 
 
 def emit(path, interface, member, signature='', args=()):
@@ -31,11 +31,25 @@ def emit(path, interface, member, signature='', args=()):
     bus.send_message(message)
 
 
+def artwork(kind, values):
+    if kind == 'tailscale':
+        # Tailscale draws a 3x3 dot grid, centre dot lit when connected and all dim otherwise.
+        for width, height, data in values.get('IconPixmap', ()):
+            if width and height and len(data) >= 4 * width * height:
+                offset = 4 * ((height // 2) * width + width // 2)
+                alpha, red = int(data[offset]), int(data[offset + 1])
+                if alpha * red // 255 < 200:
+                    return str(ROOT / 'tailscale-off.svg')
+            break
+    return str(ROOT / (kind + '.svg'))
+
+
 def properties(kind, values):
     values = dict(values)
+    icon = artwork(kind, values)
     values.update(Id=dbus.String('flat-' + kind),
-                  IconName=dbus.String(str(ROOT / (kind + '.svg'))),
-                  AttentionIconName=dbus.String(str(ROOT / (kind + '.svg'))),
+                  IconName=dbus.String(icon),
+                  AttentionIconName=dbus.String(icon),
                   IconThemePath=dbus.String(''),
                   IconPixmap=dbus.Array([], signature='(iiay)'),
                   AttentionIconPixmap=dbus.Array([], signature='(iiay)'),
@@ -52,6 +66,11 @@ def properties(kind, values):
         # Same reason: the hide entry for the original must not match the proxy.
         values['Id'] = dbus.String('flat-torrent')
         values['Title'] = dbus.String('Torrent client')
+    if kind == 'tailscale':
+        # Hidden by ID, so the proxy needs a different one (and no "tailscale" in the title).
+        values['Id'] = dbus.String('flat-vpn')
+        if 'tailscale' in str(values.get('Title', '')).lower():
+            values['Title'] = dbus.String('VPN')
     return values
 
 
@@ -129,6 +148,8 @@ def discover():
                 kind = 'discord'
             elif lower_id.startswith('antigravity_status_icon_'):
                 kind = 'antigravity'
+            elif lower_id == 'tailscale':
+                kind = 'tailscale'
             elif lower_id == 'deluge':
                 kind = 'deluge'
             elif lower_id == 'zoom' or str(values.get('Title', '')).lower() == 'zoom':
@@ -144,6 +165,7 @@ def discover():
             if previous is None or not any(str(item).endswith(path) for item in items):
                 watcher.RegisterStatusNotifierItem(path, dbus_interface=WATCHER)
             elif previous[2] != adapter[2]:
+                emit(path, SNI, 'NewIcon')
                 emit(path, SNI, 'NewStatus', 's', (adapter[2].get('Status', 'Active'),))
                 emit(path, SNI, 'NewToolTip')
         for kind in adapters.keys() - found.keys():
