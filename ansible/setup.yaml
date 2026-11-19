@@ -450,6 +450,8 @@
     # pacman: the package is in base_packages. apt: Tailscale's own script adds
     # their apt repository (it knows Mint's Ubuntu base) and installs the package.
     # Logging in is interactive: `sudo tailscale up` once per machine.
+    # The operator setting (below) lets the user run `tailscale up/down/set` and the
+    # systray without sudo.
 
     - name: Install Tailscale (apt)
       when: pkg_mgr == 'apt'
@@ -465,6 +467,18 @@
         name: tailscaled.service
         enabled: true
         state: started
+
+    - name: Read Tailscale's current operator
+      ansible.builtin.command: tailscale debug prefs
+      become: true
+      register: ts_prefs
+      changed_when: false
+      failed_when: false
+
+    - name: Make the user the Tailscale operator (no sudo for tailscale, systray)
+      when: "('\"OperatorUser\": \"' ~ ansible_facts['user_id'] ~ '\"') not in ts_prefs.stdout"
+      become: true
+      ansible.builtin.command: "tailscale set --operator={{ ansible_facts['user_id'] }}"
 
     # --- Pi installation (pi.dev) ----------------------------------------------------
     # Note: The install.sh script opens an interactive installer when run with no
@@ -915,6 +929,16 @@
         name: noctalia-flat-tray.service
         scope: user
         state: started
+
+    # Tailscale's tray icon (needs the operator set above, and a logged-in tailscale)
+    - name: Enable and start the Tailscale systray
+      when: noctalia | bool
+      ansible.builtin.systemd:
+        name: tailscale-systray.service
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'started' if graphical_session.rc == 0 else 'stopped' }}"
 
     # The login screen runs its own compositor, so it doesn't see hyprland.lua; this
     # repeats its monitor layout (same make/model/serial IDs, same positions).
