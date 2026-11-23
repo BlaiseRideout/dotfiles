@@ -20,6 +20,11 @@ in
     dotfilesLink ".config/systemd/user/noctalia-flat-tray.service";
   xdg.configFile."systemd/user/graphical-session.target.wants/noctalia-flat-tray.service".source =
     dotfilesLink ".config/systemd/user/noctalia-flat-tray.service";
+  # Tailscale's tray icon, shown by Noctalia's tray widget
+  xdg.configFile."systemd/user/tailscale-systray.service".source =
+    dotfilesLink ".config/systemd/user/tailscale-systray.service";
+  xdg.configFile."systemd/user/graphical-session.target.wants/tailscale-systray.service".source =
+    dotfilesLink ".config/systemd/user/tailscale-systray.service";
   # Noctalia's bluetooth and network widgets replace the blueman and nm-applet tray
   # icons. Hyprland starts the system autostart entries with dex, which skips a
   # user entry of the same name marked Hidden.

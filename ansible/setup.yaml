@@ -930,14 +930,13 @@
         scope: user
         state: started
 
-    # Tailscale's tray icon (needs the operator set above, and a logged-in tailscale)
+    # Tailscale's tray icon (Home Manager links and enables the unit, home/noctalia.nix; needs the operator set above, and a logged-in tailscale)
     - name: Enable and start the Tailscale systray
       when: noctalia | bool
       ansible.builtin.systemd:
         name: tailscale-systray.service
         scope: user
         daemon_reload: true
-        enabled: true
         state: "{{ 'started' if graphical_session.rc == 0 else 'stopped' }}"
 
     # The login screen runs its own compositor, so it doesn't see hyprland.lua; this
