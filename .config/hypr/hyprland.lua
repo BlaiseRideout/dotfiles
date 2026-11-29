@@ -63,6 +63,14 @@ local function is_laptop(m)
     return (m.name or ""):find("^eDP") ~= nil
 end
 
+-- Inkwire's virtual monitor for a pen tablet (github.com/BlaiseRideout/inkwire):
+-- a headless output the host creates while the tablet is connected. It isn't a
+-- desk monitor, so workspace placement leaves it out and it keeps whatever
+-- workspace Hyprland gives it (past 10, shown as a dot).
+local function is_tablet(m)
+    return (m.name or ""):find("^INKWIRE%-") ~= nil
+end
+
 -- A monitor with a rule of its own above (the desk's), which layouts leave alone
 local function is_desk_monitor(m)
     local d = m.description or ""
@@ -152,6 +160,11 @@ end
 
 -- Anything else (other desks): its preferred mode, placed to the right
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
+
+-- Inkwire's tablet monitor: below the desk monitors, centred, clear of the TV's spot to
+-- the right. The host sets the mode (the tablet's own) and keeps it across
+-- reloads; only the position is ours.
+hl.monitor({ output = "INKWIRE-1", position = "auto-center-down" })
 
 -- The TV starts off so the G95C gets its 240Hz mode first (the driver rejects
 -- 240Hz while the TV is lit); tv-autotoggle.sh turns it on through tv_set()
@@ -275,7 +288,9 @@ function place_workspaces(keep_view)
     local mons = hl.get_monitors() or {}
     local externals, tertiaries, laptops = {}, {}, {}
     for _, m in ipairs(mons) do
-        if is_laptop(m) then
+        if is_tablet(m) then
+            -- not given a role (see is_tablet)
+        elseif is_laptop(m) then
             table.insert(laptops, m)
         elseif is_tv(m) then
             table.insert(tertiaries, m)
