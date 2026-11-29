@@ -342,9 +342,22 @@ function place_workspaces(keep_view)
         for _, id in ipairs(shown) do focus_ws(id) end
         if focused then focus_ws(focused) end
     else
-        focus_ws(10)
-        focus_ws(9)
-        focus_ws(1)
+        -- At login Hyprland has given the first monitor it made (DP-2) workspace 1 and
+        -- the G95C 2. The moves above have not landed yet, so focusing straight away
+        -- shows 1 on DP-2, it then moves behind 2 on the G95C and disappears, and DP-2
+        -- is left with a bare 11. Focus once the moves have settled, moving any
+        -- straggler again first.
+        hl.timer(function()
+            for _, i in ipairs({ 10, 9, 1 }) do
+                local ws, t = hl.get_workspace(i), ws_target[i]
+                if ws and ws.monitor and t and ws.monitor.name ~= t.name then
+                    hl.dispatch(hl.dsp.workspace.move({ workspace = i, monitor = t.name }))
+                end
+            end
+            focus_ws(10)
+            focus_ws(9)
+            focus_ws(1)
+        end, { timeout = 100, type = "oneshot" })
     end
 end
 
