@@ -79,6 +79,11 @@ if [[ -z $DOTFILES_PROFILE && -f ~/.profile ]]; then
   emulate sh -c '. ~/.profile'
 fi
 
+# Ensure ~/.local/bin is in PATH for zsh tab completion (when .profile isn't sourced)
+if [[ ! "$PATH" =~ (^|:)$HOME/.local/bin(:|$) ]]; then
+  PATH="$HOME/.local/bin:$PATH"
+fi
+
 # Not in ~/.profile: it would reach the whole graphical session, Nix apps included
 export LD_LIBRARY_PATH="/usr/local/lib"
 
