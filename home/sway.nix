@@ -20,7 +20,7 @@
   # ~/.config/copyq is CopyQ's own settings and clipboard history
   xdg.configFile."copyq/themes/wm.ini".source = dotfilesLink ".config/copyq/themes/wm.ini";
 
-  # Tray and app icons (blueman, T3 Code)
+  # Tray and app icons (blueman, T3 Code, Antigravity)
   xdg.dataFile."icons/hicolor".source = dotfilesLink ".local/share/icons/hicolor";
 
   # Waybar icons and the backlight glyphs

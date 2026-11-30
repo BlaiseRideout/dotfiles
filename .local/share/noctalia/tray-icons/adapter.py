@@ -22,7 +22,7 @@ PROPS = 'org.freedesktop.DBus.Properties'
 WATCHER = 'org.kde.StatusNotifierWatcher'
 ROOT = Path(__file__).resolve().parent
 adapters = {}
-ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom'}
+ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom', 'antigravity'}
 
 
 def emit(path, interface, member, signature='', args=()):
@@ -118,9 +118,17 @@ def discover():
             except dbus.DBusException:
                 continue
             identity = str(values.get('Id', ''))
-            kind = 'dropbox' if identity.startswith('dropbox-client-') else 'discord' if identity.startswith('discord_status_icon_') else None
-            if identity.lower() == 'zoom' or str(values.get('Title', '')).lower() == 'zoom':
+            lower_id = identity.lower()
+            if lower_id.startswith('dropbox-client-'):
+                kind = 'dropbox'
+            elif lower_id.startswith('discord_status_icon_'):
+                kind = 'discord'
+            elif lower_id.startswith('antigravity_status_icon_'):
+                kind = 'antigravity'
+            elif lower_id == 'zoom' or str(values.get('Title', '')).lower() == 'zoom':
                 kind = 'zoom'
+            else:
+                kind = None
             if kind in ENABLED_WRAPPERS:
                 found[kind] = (service, source, values)
         for kind, adapter in found.items():

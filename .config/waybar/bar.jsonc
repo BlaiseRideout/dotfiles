@@ -110,6 +110,7 @@
         "icons": {
             "CopyQ_copyq": "/home/blaise/.config/waybar/icons/copyq.png",
             "discord_status_icon_1": "/home/blaise/.config/waybar/icons/discord.svg",
+            "Antigravity_status_icon_1": "/home/blaise/.config/waybar/icons/antigravity.svg",
             // The id includes the process number, so it needs a wildcard (Waybar > 0.15.0
             // with the glob patch); Dropbox's sync-state icon gets frozen too
             "dropbox-client-*": "/home/blaise/.config/waybar/icons/dropbox.svg"

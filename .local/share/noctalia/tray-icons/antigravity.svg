@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" version="1.1">
+ <defs>
+  <style id="current-color-scheme" type="text/css">
+   .ColorScheme-Text { color:#ffffff; } .ColorScheme-Highlight { color:#4285f4; } .ColorScheme-NeutralText { color:#ff9800; } .ColorScheme-PositiveText { color:#4caf50; } .ColorScheme-NegativeText { color:#f44336; }
+  </style>
+ </defs>
+ <path style="fill:#ffffff" class="ColorScheme-Text" d="M 32.00 6.21 C 25.03 6.21 21.56 13.32 19.63 18.95 C 15.66 29.92 14.50 42.28 7.11 51.73 C 6.03 53.14 4.27 54.21 4.00 56.10 C 3.88 57.22 5.09 57.79 6.05 57.79 C 8.51 57.79 10.33 55.90 12.14 54.46 C 17.32 49.95 19.71 43.43 23.73 38.07 C 25.68 35.51 28.75 33.97 32.00 33.97 C 35.25 33.97 38.32 35.51 40.27 38.07 C 44.29 43.43 46.68 49.95 51.86 54.46 C 53.67 55.90 55.49 57.79 57.95 57.79 C 58.91 57.79 60.12 57.22 60.00 56.10 C 59.73 54.21 57.97 53.14 56.89 51.73 C 49.50 42.28 48.34 29.92 44.37 18.95 C 42.44 13.32 38.97 6.21 32.00 6.21 Z"/>
+</svg>
