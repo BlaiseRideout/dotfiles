@@ -739,7 +739,8 @@
     - name: Check for old whole-folder links
       ansible.builtin.stat:
         path: "{{ ansible_facts['env']['HOME'] }}/{{ item }}"
-      loop: [.config/systemd, .config/environment.d, scripts]
+        follow: false
+      loop: [.vim, .config/systemd, .config/environment.d, scripts]
       register: old_links
 
     - name: Remove old whole-folder links
@@ -749,7 +750,9 @@
       loop: "{{ old_links.results }}"
       loop_control:
         label: "{{ item.item }}"
-      when: item.stat.islnk | default(false)
+      when:
+        - item.stat.islnk | default(false)
+        - item.stat.lnk_source == dotfiles + '/' + item.item
 
     # Orchis's installer/older setup can link gtk.css directly to the theme.
     # Home Manager's -b only backs up regular files, not foreign symlinks.
