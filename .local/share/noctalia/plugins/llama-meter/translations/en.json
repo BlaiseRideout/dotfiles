@@ -24,8 +24,10 @@
   "tooltip": {
     "models": "llama.cpp",
     "now": "Now",
-    "prefill": "reading the prompt",
+    "prefill": "processing",
     "idle": "idle",
+    "sleeping": "model sleeping",
+    "no_model": "no model loaded",
     "last": "Last request",
     "average": "Average generation",
     "prompt": "Average prompt processing",

@@ -49,7 +49,7 @@ local function render()
 			ui.box({ width = 4, height = fillHeight(level), fill = FILL[snapshot.state] or "primary", radius = 2 }),
 		} or {}),
 	}
-	if noctalia.getConfig("show_value") then
+	if snapshot.state ~= "standby" and noctalia.getConfig("show_value") then
 		-- Whole tokens/s; three dots while there's no number yet
 		local text = (type(rate) == "number" and snapshot.state ~= "prefill") and `{math.floor(rate + 0.5)} t/s`
 			or "··· t/s"
