@@ -51,7 +51,15 @@ urgent_color = "#ffffff"
 
 [widget.active_window]
 display = "text_only"
-max_length = 520
+# Noctalia allocates the center section first. Cap the title to leave more
+# room for the tray, especially on the portrait display.
+max_length = 200
+
+# Selected by the generated primary-monitor override on wide displays.
+[widget.active_window_wide]
+type = "active_window"
+display = "text_only"
+max_length = 800
 
 [widget.tray]
 capsule = false

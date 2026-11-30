@@ -260,11 +260,18 @@ end
 -- Only rewritten when the primary changes, since every write reloads the bar.
 local bar_primary_file = home .. "/.cache/noctalia/primary.toml"
 
-local bar_primary_name   -- the last primary handed to set_bar_primary (yoga_host.refresh_bar)
-local function set_bar_primary(name)
-    bar_primary_name = name
+local bar_primary   -- the last primary handed to set_bar_primary (yoga_host.refresh_bar)
+local function set_bar_primary(monitor)
+    bar_primary = monitor
+    local name = monitor.name
+    local width = (monitor.transform % 2 == 1 and monitor.height or monitor.width) / monitor.scale
     local text = "# Written by hypr/hyprland.lua: the primary monitor, which gets the full bar\n"
-        .. "[bar.default.monitor.primary]\nmatch = \"" .. name .. "\"\n" .. (yoga_hook("bar_extra", name) or "")
+        .. "[bar.default.monitor.primary]\nmatch = \"" .. name .. "\"\n"
+    -- At this width the full bar has room for a longer centered title and its end widgets.
+    if width >= 3200 then
+        text = text .. 'center = [ "active_window_wide" ]\n'
+    end
+    text = text .. (yoga_hook("bar_extra", name) or "")
     local f = io.open(bar_primary_file, "r")
     local old = f and f:read("a")
     if f then f:close() end
@@ -279,7 +286,7 @@ end
 -- Rewrite primary.toml for the current primary (the Yoga module calls this when the
 -- posture changes: the bar lists depend on it); a no-op if nothing changed
 yoga_host.refresh_bar = function()
-    if bar_primary_name then set_bar_primary(bar_primary_name) end
+    if bar_primary then set_bar_primary(bar_primary) end
 end
 
 local ws_target = {}   -- workspace 1-10 -> the monitor it is placed on, as of the last place_workspaces
@@ -312,7 +319,7 @@ function place_workspaces(keep_view)
     end
     local tertiary = others[1]
 
-    set_bar_primary(primary.name)
+    set_bar_primary(primary)
 
     local target = {}
     for i = 1, 8 do target[i] = primary end
