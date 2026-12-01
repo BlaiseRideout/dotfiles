@@ -149,28 +149,64 @@ if [[ -n $HYPRLAND_INSTANCE_SIGNATURE ]] && hyprlock_ready; then
     LOCK_SH_DETACHED=1 exec systemd-run --user --scope --quiet --collect \
       --description="Lock screen (hyprlock)" -- "$(readlink -f "$0")" "$@"
   fi
-  # Already locked: nothing to do. A hyprlock that's been up a while without the
-  # session being locked is a hung leftover, which would otherwise swallow every
-  # lock request, so clear it out.
-  # "Locked" is logind's LockedHint, which hyprlock never sets itself, so this
-  # script does (below) for as long as the hyprlock it started runs. Without
-  # that the hint was always "no", and a second lock request (hypridle's
-  # timeout, Mod+L) SIGKILLed the live lock screen: Hyprland showed its
-  # "lockscreen crashed" screen until the new hyprlock came up (2026-11-08).
+  # A failed Wayland capture can leave hyprlock spinning before it acquires
+  # the lock. LockedHint was set by this script and can stay true in that case.
+  # Only replace an older locker if Hyprland confirms the session is unlocked.
   if pid=$(pidof hyprlock); then
-    locked=$(loginctl show-session "${XDG_SESSION_ID:-auto}" -p LockedHint --value 2>/dev/null)
+    locked=$(hyprctl -j locked 2>/dev/null | jq -r '.locked' 2>/dev/null)
     up=$(ps -o etimes= -p "${pid%% *}" 2>/dev/null)
-    if [[ $locked == yes || ${up:-0} -lt 5 ]]; then
+    if [[ $locked != false || ${up:-0} -lt 5 ]]; then
       exit 0
     fi
-    pkill -9 -x hyprlock
+    kill -KILL "${pid%% *}" 2>/dev/null || exit 1
   fi
   locked_hint() {
     busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
       org.freedesktop.login1.Session SetLockedHint b "$1" >/dev/null 2>&1
   }
   args=()
-  conf=$(yoga_lock_conf)
+  if [[ $(hostname) == nhuto ]]; then
+    # Give each capture its own Wayland connection. A disappearing output can
+    # invalidate that connection without taking hyprlock or other captures down.
+    capture_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/hyprlock.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$capture_dir"' EXIT
+    conf=$capture_dir/hyprlock.conf
+    # Outputs without a captured frame (including late arrivals) use this
+    # background. Keep hyprlock's client-side fade from requesting screencopy.
+    sed -e '/^general[[:space:]]*{/a\    disable_screencopy = true' \
+        -e 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*screenshot[[:space:]]*$/    color = rgb(222222)/' \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprlock.conf" >"$conf" || exit 1
+
+    mapfile -t capture_outputs < <(hyprctl -j monitors | jq -r '
+      .[] | select(.dpmsStatus != false) | .name | select(test("^[A-Za-z0-9_.-]+$"))
+    ')
+    capture_pids=()
+    for out in "${capture_outputs[@]}"; do
+      # Capture in parallel so a stalled frame adds at most one timeout.
+      timeout -k 0.2s 1s grim -l 0 -o "$out" "$capture_dir/$out.png" &
+      capture_pids+=("$!")
+    done
+    for i in "${!capture_outputs[@]}"; do
+      out=${capture_outputs[i]}
+      png=$capture_dir/$out.png
+      if wait "${capture_pids[i]}" && [[ -s $png ]]; then
+        cat >>"$conf" <<EOF
+
+background {
+    monitor = $out
+    path = $png
+    blur_passes = 3
+    blur_size = 8
+    noise = 0.02
+    brightness = 0.6
+    zindex = 0
+}
+EOF
+      fi
+    done
+  else
+    conf=$(yoga_lock_conf)
+  fi
   [[ -n $conf ]] && args=(-c "$conf")
   locked_hint true
   # not exec: the hint is cleared when hyprlock goes (unlock, or killed)
