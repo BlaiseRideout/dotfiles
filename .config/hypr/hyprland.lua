@@ -883,8 +883,7 @@ hl.window_rule({
 --    workspaces (the start-up window on one, its dialogs on another).
 --  * Give the real dialogs focus back: the start-up/activation window and its login
 --    pages must take focus so they can be typed into and closed from the keyboard.
---    Menus and drop-downs are narrow (<450) and stay unfocusable. Wine's invisible
---    640x400 WebView host windows stay unfocusable too (nothing to see or type into).
+--    Menus and drop-downs are narrow (<450) and stay unfocusable.
 -- Only focuses a dialog already on the workspace you're looking at, so it never
 -- pulls you across workspaces.
 --
@@ -894,8 +893,43 @@ hl.window_rule({
 -- Hyprland ignores, so they covered the page as black boxes and took its clicks.
 -- Those go to a special workspace that is never shown. x-all-transparent.sh tells
 -- them from a real browser window (a pop-up), which stays.
+-- CSP also exposes its own default-size WebView hosts as untitled white windows.
+local function is_csp_webview_host(w)
+    local class = (w.class or ""):lower()
+    return w.mapped and w.xwayland and w.floating and (w.title or "") == ""
+        and (class == "clipstudiopaint.exe" or class == "clipstudio.exe")
+        and w.size and w.size.x == 640 and w.size.y == 400
+end
+
+local function hide_csp_webview_host(w)
+    local window = "address:" .. w.address
+    hl.dispatch(hl.dsp.window.set_prop({ prop = "no_focus", value = "true", window = window }))
+    if not w.workspace or w.workspace.name ~= "special:wine-hidden" then
+        hl.dispatch(hl.dsp.window.move({ workspace = "special:wine-hidden", follow = false, window = window }))
+    end
+end
+
+hl.on("config.reloaded", function()
+    for _, w in ipairs(hl.get_windows() or {}) do
+        if is_csp_webview_host(w) then hide_csp_webview_host(w) end
+    end
+end)
+
 hl.on("window.open", function(w)
     if not (w.xwayland and (w.class or ""):lower():match("%.exe$")) then return end
+    if is_csp_webview_host(w) then
+        local address = w.address
+        -- A healthy WebView moves or shrinks its temporary host during startup.
+        hl.timer(function()
+            for _, current in ipairs(hl.get_windows() or {}) do
+                if current.address == address and is_csp_webview_host(current) then
+                    hide_csp_webview_host(current)
+                    break
+                end
+            end
+        end, { timeout = 750, type = "oneshot" })
+        return
+    end
 
     if (w.class or ""):lower() == "msedgewebview2.exe" then
         if succeeds(home .. "/.config/hypr/x-all-transparent.sh msedgewebview2.exe") then
@@ -919,8 +953,7 @@ hl.on("window.open", function(w)
                                          window = "address:" .. w.address }))
     end
 
-    if (w.title or "") == "" and w.size and w.size.x >= 450
-        and not (w.size.x == 640 and w.size.y == 400) then
+    if (w.title or "") == "" and w.size and w.size.x >= 450 then
         hl.dispatch(hl.dsp.window.set_prop({ prop = "no_focus", value = "false", window = "address:" .. w.address }))
         local active = hl.get_active_workspace()
         local ws = (editor and editor.workspace) or w.workspace

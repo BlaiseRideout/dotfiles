@@ -153,7 +153,9 @@ mode) over the splash art, they react to clicks, "Get started for free" leads to
 page, Doodle mode's "Try now" opens the editor, and the welcome dialog ("July 2026 Update") draws. **Not tested:**
 logging in after "Get started for free" (it would have spent the trial on a throwaway account), typing into a web page,
 and web pop-up windows. Seen once: the panel drew empty for a few seconds after the first click on a card.
-Still there with or without the patch: white 640x400 boxes (CSP's and the Hub's WebView host windows) on some launches.
+CSP and the Hub can still create untitled 640×400 WebView host windows with or without the patch.
+The shared Hyprland config moves those windows to `special:wine-hidden`. The editor, splash,
+and named dialogs stay on their normal workspace.
 "View plans" opens the Clip Studio hub (`CLIPStudio.exe`), which now draws its frame instead of a blank window.
 
 How the protocol goes, for the next Wine update: the host calls `QueryInterface` for `{d14b6158-...}`
