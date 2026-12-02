@@ -1,3 +1,6 @@
 [submodule ".config/kitty/kitty-themes"]
 	path = .config/kitty/kitty-themes
 	url = https://github.com/dexpota/kitty-themes.git
+[submodule "vendor/llama-utils"]
+	path = vendor/llama-utils
+	url = git@github.com:BlaiseRideout/llama-utils.git

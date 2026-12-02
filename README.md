@@ -48,3 +48,6 @@ Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting; `.zshrc` stays edita
 - Tab offers grouped, case-insensitive completion; commands are highlighted as you type.
 - History keeps 100,000 entries shared across shells. Start a command with a space
   to leave it out of saved history.
+
+The llama tools are maintained in [llama-utils](https://github.com/BlaiseRideout/llama-utils).
+After cloning these dotfiles, run `git submodule update --init vendor/llama-utils` to populate the files used by the existing home configuration.
