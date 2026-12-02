@@ -4,6 +4,43 @@
 pressure was confirmed first (Krita on both screens), so failures are on the Wine side. **The in-app web pages (Try for
 free / sign-up panel, the welcome dialog) work since 2026-11-09** with the patched `dcomp.dll` (section below).
 
+## Reproduce on Yoga or nhuto
+
+From `~/.dotfiles/ansible` in the logged-in desktop session, with CSP closed:
+
+```sh
+ansible-playbook setup.yaml --tags csp -e csp_enable=true -e csp_install=true
+```
+
+The playbook runs the same optional role on `yoga-linux` and `nhuto`. Omit
+`csp_install=true` to provision just the bottle and launcher. The role builds
+the two Wine DLL patches from the 11.20 sources, preserves the original DLLs
+next to the patched ones, and verifies the CSP 5.1.5 installer by checksum.
+Existing CSP profiles and projects stay in the bottle. Sign in through CSP
+with your own account when you want to activate it.
+
+The graphics defaults are `csp_renderer=gl`, `csp_dxvk=false`, and
+`csp_vkd3d=true`. Override these with extra vars for GPU-specific testing.
+DXVK is off by default because the WebView2 panel needs Wine's composition
+swap chain. The role selects NTSync when Bottles can access `/dev/ntsync`
+and otherwise uses FSync. Set `csp_sync` to override that choice.
+
+Hardware OpenGL is the default on both hosts. On nhuto's RTX 4080, the
+matching Flatpak NVIDIA driver loaded and both the splash and native login
+form rendered. WebView2 logged Skia shader failures when the Try for free
+controls flickered or disappeared. On nhuto the role disables GPU
+rasterization inside WebView2 (`csp_webview_software_raster=true`), which
+allows the Doodle controls to render while the editor still uses NVIDIA.
+Yoga keeps the original WebView2 flags.
+
+To try Mesa software OpenGL for the entire app, close CSP and choose
+**Launch with Software OpenGL** from the desktop entry's actions or run
+`clip-studio-paint --software-gl`. The next normal launch uses hardware
+OpenGL. Set `csp_software_gl=true` to use Mesa for every launch.
+
+The sections below record the original Yoga experiments. The playbook uses
+the later Windows 10 and WebView2 settings.
+
 ## Prepared
 
 - Bottles (Flatpak, per user): `flatpak --user install com.usebottles.bottles`, with read-only access to

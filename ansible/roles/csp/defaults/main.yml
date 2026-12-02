@@ -1,0 +1,13 @@
+---
+csp_dxvk: false
+csp_vkd3d: true
+csp_renderer: gl
+csp_software_gl: false
+csp_webview_software_raster: "{{ ansible_facts['hostname'] == 'nhuto' }}"
+csp_sync: auto
+csp_install: false
+csp_installer_url: https://vd.clipstudio.net/clipcontent/paint/app/515/CSP_515w_setup.exe
+csp_installer_checksum: sha256:9955e53321a59c0cea9054f7b0aa825d40fef3247e90ec1f2c2304a5f17b3251
+csp_data: "{{ ansible_facts['env']['HOME'] }}/.var/app/com.usebottles.bottles/data/bottles"
+csp_repo: "{{ playbook_dir }}/.."
+csp_packages: [flatpak, gcc, clang, lld, llvm, bison, flex, make, patch, curl, tar, xz]

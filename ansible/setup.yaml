@@ -903,6 +903,14 @@
       ansible.builtin.include_tasks: yoga.yaml
       when: ansible_facts['hostname'] == 'yoga-linux'
 
+    - name: Set up Clip Studio Paint under Wine
+      ansible.builtin.import_role:
+        name: csp
+      when:
+        - ansible_facts['hostname'] in ['nhuto', 'yoga-linux']
+        - csp_enable | default(false) | bool
+      tags: [csp]
+
     - name: Set up llama.cpp
       ansible.builtin.include_tasks: ../vendor/llama-utils/ansible/server.yaml
       when: llama | bool

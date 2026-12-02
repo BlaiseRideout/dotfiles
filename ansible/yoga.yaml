@@ -31,9 +31,7 @@
     # the ZMK keymap; other keyboards (ZMK boards with the mods in firmware) are not
     # grabbed (yoga/keyd, docs/yoga-book/homerow-mods.md).
     yoga_homerow_mods: "{{ pkg_mgr == 'pacman' }}"
-    # Gaming (docs/yoga-book/steam.md) and Clip Studio Paint under Wine
-    # (docs/yoga-book/clip-studio.md): Steam, the CachyOS gaming stack (proton-cachyos,
-    # gamescope, MangoHud, 32-bit Vulkan) and Bottles.
+    # Gaming stack (docs/yoga-book/steam.md). CSP has a separate opt-in role.
     yoga_gaming: "{{ pkg_mgr == 'pacman' and apps | bool }}"
     # Touch UX (docs/yoga-book/touch-ux.md): hyprpm and what it needs to build hyprgrass
     # (cmake, glm), wvkbd (built from yoga/wvkbd) as the on-screen keyboard.
@@ -812,25 +810,6 @@
       - lib32-vulkan-intel
       - xorg-xinput
       - evtest
-
-# Bottles (Clip Studio Paint's bottle, docs/yoga-book/csp-bottle.sh) as a per-user
-# Flatpak: the AUR "bottles" package pulls in a second Wine/Proton set. The installer
-# folder is the only part of the home directory the sandbox gets (read only).
-- name: Install Bottles (Flatpak, this user only) (Yoga Book)
-  when: yoga_gaming | bool
-  block:
-    - name: Add Flathub for this user
-      ansible.builtin.command: flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-      changed_when: false
-
-    - name: Install Bottles
-      ansible.builtin.command: flatpak --user install --noninteractive flathub com.usebottles.bottles
-      args:
-        creates: "{{ ansible_facts['env']['HOME'] }}/.local/share/flatpak/app/com.usebottles.bottles"
-
-    - name: Let Bottles read ~/Downloads (for the installer)
-      ansible.builtin.command: flatpak override --user --filesystem=xdg-download:ro com.usebottles.bottles
-      changed_when: false
 
 # --- Yoga Book Secure Boot (docs/yoga-book/secureboot.md) -------------------------------
 # Only the repeatable, key-free parts. The one-off ESP work (Windows ESP: signed btrfs

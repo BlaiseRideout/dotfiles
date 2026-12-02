@@ -1,0 +1,99 @@
+---
+- name: Check Clip Studio Paint setup prerequisites
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['user_uid'] | int != 0
+      - ansible_facts['architecture'] == 'x86_64'
+      - ansible_facts['pkg_mgr'] == 'pacman'
+      - csp_sync in ['auto', 'ntsync', 'fsync', 'esync', 'wine']
+    fail_msg: Run the CSP role as the desktop user on an x86-64 Arch or CachyOS host.
+
+- name: Look for missing CSP build packages
+  ansible.builtin.command:
+    argv: "{{ ['pacman', '-T'] + csp_packages }}"
+  register: csp_package_check
+  changed_when: false
+  failed_when: csp_package_check.rc not in [0, 127]
+  check_mode: false
+
+- name: Install CSP build packages
+  become: true
+  community.general.pacman:
+    name: "{{ csp_packages }}"
+    state: present
+  when: csp_package_check.rc != 0
+
+- name: Converge the CSP Wine bottle
+  ansible.builtin.command:
+    argv:
+      - "{{ role_path }}/files/configure-bottle.sh"
+      - "{{ csp_repo }}/docs/yoga-book"
+      - "{{ csp_data }}"
+      - "{{ csp_renderer }}"
+      - "{{ csp_dxvk | bool | lower }}"
+      - "{{ csp_vkd3d | bool | lower }}"
+      - "{{ csp_sync }}"
+      - "{{ csp_software_gl | bool | lower }}"
+      - "{{ csp_webview_software_raster | bool | lower }}"
+  register: csp_bottle_result
+  changed_when: "'CSP changed:' in csp_bottle_result.stdout"
+
+- name: Create CSP launcher directories
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env']['HOME'] }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [.local/bin, .local/share/applications, .local/share/pixmaps]
+
+- name: Install the CSP application icon
+  ansible.builtin.copy:
+    src: clip-studio-paint.png
+    dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/pixmaps/clip-studio-paint.png"
+    mode: "0644"
+
+- name: Check for the existing CSP launcher
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint"
+  register: csp_launcher
+
+- name: Install the Wine launcher
+  when: not csp_launcher.stat.exists
+  ansible.builtin.file:
+    src: "{{ csp_repo | realpath }}/yoga/bin/clip-studio-paint"
+    path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint"
+    state: link
+
+- name: Check for the existing CSP desktop entry
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/clip-studio-paint.desktop"
+  register: csp_desktop
+
+- name: Install the CSP desktop entry with a software OpenGL action
+  ansible.builtin.copy:
+    dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/clip-studio-paint.desktop"
+    mode: "0644"
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Clip Studio Paint
+      Exec="{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint"
+      Icon={{ ansible_facts['env']['HOME'] }}/.local/share/pixmaps/clip-studio-paint.png
+      Categories=Graphics;2DGraphics;RasterGraphics;
+      StartupWMClass=clipstudiopaint.exe
+      Actions=SoftwareOpenGL;
+
+      [Desktop Action SoftwareOpenGL]
+      Name=Launch with Software OpenGL
+      Exec="{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint" --software-gl
+  when: not csp_desktop.stat.islnk | default(false)
+
+- name: Install the pinned CSP editor
+  when: csp_install | bool and not ansible_check_mode
+  ansible.builtin.command:
+    argv:
+      - "{{ role_path }}/files/install-csp.sh"
+      - "{{ csp_data }}"
+      - "{{ csp_installer_url }}"
+      - "{{ csp_installer_checksum }}"
+  register: csp_install_result
+  changed_when: "'CSP changed:' in csp_install_result.stdout"

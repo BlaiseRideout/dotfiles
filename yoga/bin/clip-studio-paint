@@ -28,5 +28,9 @@ if [ -f "$src" ] && { [ ! -f "$shim" ] || [ "$src" -nt "$shim" ]; }; then
 fi
 env_args=()
 [ -f "$shim" ] && env_args=(--env="LD_PRELOAD=$shim")
+if [ "${1:-}" = "--software-gl" ]; then
+  shift
+  env_args+=(--env=__GLX_VENDOR_LIBRARY_NAME=mesa --env=LIBGL_ALWAYS_SOFTWARE=1)
+fi
 
 exec flatpak run "${env_args[@]}" --command=bottles-cli "$APP" run -b "$bottle" -e "$exe" "$@"
