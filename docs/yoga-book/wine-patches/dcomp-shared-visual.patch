@@ -1220,20 +1220,41 @@ diff --color -urN a/dlls/dcomp/target.c b/dlls/dcomp/target.c
      IDCompositionDevice_AddRef(&device->IDCompositionDevice_iface);
      dcomp_lock();
 diff --color -urN a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
---- a/dlls/dcomp/visual.c	2026-11-09 12:19:27.054516601 -0800
-+++ b/dlls/dcomp/visual.c	2026-11-09 12:19:27.055595614 -0800
-@@ -74,8 +74,8 @@
-             ID2D1DeviceContext_Release(visual->device_context);
-         if (visual->content)
-             IUnknown_Release(visual->content);
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -69,22 +69,23 @@
+     if (!ref)
+     {
+-        if (visual->interop)
+-            ID2D1GdiInteropRenderTarget_Release(visual->interop);
+-        if (visual->device_context)
+-            ID2D1DeviceContext_Release(visual->device_context);
+-        if (visual->content)
+-            IUnknown_Release(visual->content);
 -        if (visual->shared_visual_handle)
 -            CloseHandle(visual->shared_visual_handle);
-+        shared_consumer_destroy(&visual->consumer);
-+        shared_visual_close(visual->shared_visual_handle, visual->shared_data);
++        /* Detach before releasing any state the composition thread may still use. */
          dcomp_lock();
          if (visual->is_child)
              list_remove(&visual->entry);
-@@ -118,22 +118,36 @@
+         LIST_FOR_EACH_ENTRY(child, &visual->child_visuals, struct composition_visual, entry)
+         {
+             list_remove(&child->entry);
+             child->is_child = FALSE;
+             child->parent = NULL;
+         }
+         dcomp_unlock();
++        if (visual->interop)
++            ID2D1GdiInteropRenderTarget_Release(visual->interop);
++        if (visual->device_context)
++            ID2D1DeviceContext_Release(visual->device_context);
++        if (visual->content)
++            IUnknown_Release(visual->content);
++        shared_consumer_destroy(&visual->consumer);
++        shared_visual_close(visual->shared_visual_handle, visual->shared_data);
+         free(visual);
+     }
+@@ -118,22 +119,36 @@
  
  static HRESULT STDMETHODCALLTYPE visual_SetOffsetY(IDCompositionVisualUnknown *iface, float offset_y)
  {
@@ -1275,7 +1296,7 @@ diff --color -urN a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
  }
  
  static HRESULT STDMETHODCALLTYPE visual_SetTransformParent(IDCompositionVisualUnknown *iface,
-@@ -186,24 +200,24 @@
+@@ -186,24 +201,24 @@
          IDCompositionClip *clip)
  {
      FIXME("iface %p, clip %p stub!\n", iface, clip);
@@ -1305,7 +1326,7 @@ diff --color -urN a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
      ID2D1Device *d2d_device;
      const GUID *iid = NULL;
      HRESULT hr;
-@@ -212,7 +226,11 @@
+@@ -212,7 +227,11 @@
  
      dcomp_lock();
  
@@ -1318,7 +1339,7 @@ diff --color -urN a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
      {
          if (SUCCEEDED(IUnknown_QueryInterface(content, &IID_IDXGISwapChain1,
                  (void **)&dxgi_swapchain)))
-@@ -1188,24 +1206,36 @@
+@@ -1188,24 +1207,36 @@
  HRESULT create_visual_from_shared_visual_handle(HANDLE shared_visual_handle, void **new_visual)
  {
      struct composition_visual *visual_impl;
