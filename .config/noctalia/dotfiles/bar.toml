@@ -85,6 +85,10 @@ show_label = false
 [widget.bluetooth]
 show_label = false
 
+[widget.caffeine]
+# Match the glyph center of volume and Bluetooth on the 36px bar.
+scale = 1.12
+
 [widget.notifications]
 color = "#ffffff"
 
