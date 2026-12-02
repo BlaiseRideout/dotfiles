@@ -1,1 +1,0 @@
-../../../vendor/llama-utils/.pi/agent/extensions/llama-current-model.ts

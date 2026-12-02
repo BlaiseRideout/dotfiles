@@ -1,1 +1,0 @@
-../../vendor/llama-utils/.config/waybar/llama.sh

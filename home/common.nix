@@ -44,6 +44,7 @@
   home.file = lib.mapAttrs'
     (name: _: lib.nameValuePair "scripts/${name}" { source = dotfilesLink "scripts/${name}"; })
     (builtins.readDir ../scripts) // {
+      "scripts/tune_context.py".source = dotfilesLink "vendor/llama-utils/scripts/tune_context.py";
       # Keep the editable .zshrc; Nix supplies the framework and plugins.
       ".local/share/zsh/oh-my-zsh".source = "${pkgs.oh-my-zsh}/share/oh-my-zsh";
       ".local/share/zsh/autosuggestions".source = "${pkgs.zsh-autosuggestions}/share/zsh-autosuggestions";

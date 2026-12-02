@@ -4,6 +4,7 @@
 # checkout path, no Clip Studio launcher, ...) would go here as yoga.* options.
 { ... }:
 {
-  imports = [ ../../yoga/nix/module.nix ../llama-client.nix ];
+  imports = [ ../../yoga/nix/module.nix ../llama-utils.nix ];
+  llama-utils.role = "client";
   yoga.enable = true;
 }
