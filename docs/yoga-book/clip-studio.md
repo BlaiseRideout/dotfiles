@@ -41,6 +41,51 @@ OpenGL. Set `csp_software_gl=true` to use Mesa for every launch.
 The sections below record the original Yoga experiments. The playbook uses
 the later Windows 10 and WebView2 settings.
 
+## Inkwire virtual display on nhuto
+
+Tested on `INKWIRE-1` with the Inkwire host and a loopback tablet simulator
+sending pen and multitouch packets. In CSP's **Preferences → Tablet**, use
+**Wintab**, enable **Set tablet operation area with application**, and select
+**Operate with whole tablet**. Before changing the operation area, the pen
+cursor moved but the strokes did not reach the canvas. Afterwards, two
+equal-length strokes at 15% and 85% pressure landed on the canvas, and the
+85% Pencil stroke deposited about 18 times as much ink in the sampled area.
+
+For separate touch and pen tools, set **Preferences → Touch gestures →
+Single Swipe → Use different tools with fingers and pen**. In **File →
+Modifier Key Settings → Pen/Gesture**, the Pencil inherited **Single Swipe →
+Change tool temporarily: Hand**. At the bottom of **Preferences → Touch
+gestures**, under **Touch gesture settings**, select **Clip Studio gestures**.
+With **Windows gestures** selected, raw touch produced no canvas movement
+even with Hand assigned. With **Clip Studio gestures**, raw one-finger drag
+panned and two-finger pinch zoomed on nhuto using the normal Wine 11.20
+runner and Wintab. Strokes at 15% and 85% pressure still differed.
+Simulated two- and three-finger taps did not undo or redo reliably.
+
+Tablet PC was disabled with the stock runner. An experimental runner made
+Tablet PC selectable. That mode alone did not restore raw pan or pinch,
+even with its single-monitor coordinate option disabled. Pan and pinch
+worked after selecting **Clip Studio gestures**, so the normal bottle
+uses Wintab with its existing runner.
+
+With Inkwire's
+`--touch-gestures`, undo and redo worked with CSP focused and the host options
+`--undo ctrl+slash --redo ctrl+t`, the physical keys for Ctrl+Z and Ctrl+Y
+on nhuto's Dvorak layout. Pinch zoom worked after compensating in the simulator
+for Hyprland mapping Inkwire's absolute mouse across the desktop layout rather
+than to `INKWIRE-1`. That coordinate correction was confined to the test.
+Neither `--pan space` nor `--pan middle` moved the canvas even with corrected
+coordinates. A direct Space+drag did move it.
+
+Control test on the same `INKWIRE-1` session with raw input and native
+Wayland Krita 6.0.5: a two-finger pinch zoomed from 53.3% to 114.2%, and a
+two-finger drag moved the image at the same zoom. Xwayland also reported
+two touch contacts inside the CSP window. A standalone Windows probe in
+the same Wine 11.20 bottle received both contacts as `WM_POINTER` events
+with `GetPointerInfo` returning touch, but Wine returned zero for both
+`SM_DIGITIZER` and `SM_MAXIMUMTOUCHES`. Those zero values did not prevent
+CSP's own gesture mode from panning and zooming in the normal bottle.
+
 ## Prepared
 
 - Bottles (Flatpak, per user): `flatpak --user install com.usebottles.bottles`, with read-only access to
