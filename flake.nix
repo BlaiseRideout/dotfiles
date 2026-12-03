@@ -10,6 +10,9 @@
   # file changes. New .nix files must be `git add`ed before Nix can see them.
 
   inputs = {
+    # yoga/ is a git submodule (the Yoga Book 9i repo); home/hosts/yoga-linux.nix
+    # imports its Home Manager module, so the flake source has to include it.
+    self.submodules = true;
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     home-manager = {
       url = "github:nix-community/home-manager";
