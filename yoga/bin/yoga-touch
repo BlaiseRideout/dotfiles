@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Touch-UX plugin control for the Yoga Book 9i: loads hyprgrass (via hyprpm),
-# and, above all, gets you out of a bad state. Notes: docs/yoga-book/touch-ux.md.
+# and, above all, gets you out of a bad state. Notes: yoga/docs/touch-ux.md.
 #
 #   yoga-touch recover   # THE RESCUE: stop loading plugins, unload every plugin,
 #                        # reload the config, hide the OSK, reset the submap. Also
@@ -174,7 +174,7 @@ load() {
     hyprpm_load; lrc=$?
   else
     rm -f "$loading"
-    note "hyprpm is not installed" "see docs/yoga-book/touch-ux.md (sudo pacman -S hyprpm cmake glm)"
+    note "hyprpm is not installed" "see yoga/docs/touch-ux.md (sudo pacman -S hyprpm cmake glm)"
     return 1
   fi
   settle_reload   # (its status is not the load's)

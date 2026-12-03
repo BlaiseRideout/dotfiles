@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # On-screen keyboard (wvkbd with the Yoga patch: a Hide key, --output) for
 # the Yoga Book 9i. Build/install it with yoga/wvkbd/build.sh (ansible does this).
-# Notes: docs/yoga-book/touch-ux.md.
+# Notes: yoga/docs/touch-ux.md.
 #
 #   yoga-osk toggle   # show it if hidden, hide it if shown (starts wvkbd if needed)
 #   yoga-osk show | hide
@@ -33,7 +33,7 @@
 # then floats over the bottom of the lit panel (anchored to its bottom edge, without
 # reserving space, so windows are not resized), $YOGA_OSK_FLOAT_HEIGHT logical px
 # (default 340) tall. The mode is picked each time it is shown, from the state yoga-posture
-# publishes (screens = dual | single, docs/yoga-book/state-machine.md; Hyprland's own monitor list
+# publishes (screens = dual | single, yoga/docs/state-machine.md; Hyprland's own monitor list
 # when there is none); a running keyboard in the other mode is restarted. It is never shown by
 # itself: only by this command. Everything that starts, stops or shows it takes one lock, so two
 # callers at once (a button, the lock-screen watcher) cannot start two keyboards.

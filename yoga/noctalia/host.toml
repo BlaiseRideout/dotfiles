@@ -53,7 +53,7 @@ scroll_down = "exec $HOME/.config/hypr/brightness.sh down"
 
 # On-screen keyboard (wvkbd, bottom panel): click to show or hide it
 # (yoga/bin/yoga-osk; also an edge swipe from the bottom, hyprland touch UX in
-# docs/yoga-book/touch-ux.md)
+# yoga/docs/touch-ux.md)
 [widget.osk]
 type = "blaise/bar-button:button"
 glyph = "keyboard-show"

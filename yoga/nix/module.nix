@@ -16,19 +16,19 @@ let
 
   # yoga/bin, linked into ~/.local/bin
   scripts = [
-    "yoga-osk"                # on-screen keyboard (wvkbd) toggle; docs/yoga-book/touch-ux.md
+    "yoga-osk"                # on-screen keyboard (wvkbd) toggle; yoga/docs/touch-ux.md
     "yoga-osk-lockwatch"      # shows it over the lock screen
-    "yoga-lock-face"          # face rescan when the locked screen wakes from idle; docs/yoga-book/faceunlock.md
+    "yoga-lock-face"          # face rescan when the locked screen wakes from idle; yoga/docs/faceunlock.md
     "yoga-touch"              # hyprgrass plugin control + rescue (`yoga-touch recover`)
-    "yoga-posture"            # posture daemon + CLI; docs/yoga-book/posture-daemon.md
-    "yoga-touchpad"           # virtual touchpad daemon + CLI; docs/yoga-book/touchpad.md
+    "yoga-posture"            # posture daemon + CLI; yoga/docs/posture-daemon.md
+    "yoga-touchpad"           # virtual touchpad daemon + CLI; yoga/docs/touchpad.md
     "yoga-touchpad-indicator" # outline of the touchpad strip on the bottom screen
     "yoga-bottom-reserve"     # moves the bottom screen's workspace away while the keyboard is up
-    "yoga-palm"               # palm rejection for the touchscreens; docs/yoga-book/palm.md
+    "yoga-palm"               # palm rejection for the touchscreens; yoga/docs/palm.md
     "yoga-dock-peek"          # shows Noctalia's dock for a moment (swipe up from the bottom edge)
     "yoga-launcher"           # launcher the on-screen keyboard can type into
     "yoga-launch"             # its fuzzel --launch-prefix
-    "yoga-platform-status"    # platform health in one screen; docs/yoga-book/platform.md
+    "yoga-platform-status"    # platform health in one screen; yoga/docs/platform.md
   ];
 
   # yoga/systemd, linked into ~/.config/systemd/user and wanted by the graphical
@@ -92,7 +92,7 @@ in
         # Software volume for the speakers: with the hardware mixer the volume slider only moved
         # the treble path ("Speaker"), not the bass amps ("DAC2"). With soft-mixer the two hardware
         # levels stay fixed (yoga-audio-levels.service sets them) and the slider scales both. From
-        # https://github.com/andrewgodwin/lenovo-yoga-book-9 (wireplumber/); docs/yoga-book/platform.md.
+        # https://github.com/andrewgodwin/lenovo-yoga-book-9 (wireplumber/); yoga/docs/platform.md.
         "wireplumber/wireplumber.conf.d/99-yoga-software-volume.conf".text = ''
           monitor.alsa.rules = [
             {

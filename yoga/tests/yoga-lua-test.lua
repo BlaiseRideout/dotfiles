@@ -1,14 +1,14 @@
 -- Loads yoga/hypr/yoga.lua against a stub `hl` and checks the lid guard and the
 -- "reserved only with both panels" rule, and the palm suppression switch. Run by state-sim.py (lua5.4 / luajit).
 -- Needs XDG_RUNTIME_DIR to be a scratch directory (the guard file is read from it).
-local root = assert(arg[1], "usage: yoga-lua-test.lua <repo root>")
+local root = assert(arg[1], "usage: yoga-lua-test.lua <yoga tree root>")
 local rt = assert(os.getenv("XDG_RUNTIME_DIR"))
 local fails = 0
 local function check(cond, msg)
     if not cond then fails = fails + 1; print("    FAIL: " .. msg) end
 end
 
-local cfg = dofile(root .. "/yoga/hypr/config.lua")
+local cfg = dofile(root .. "/hypr/config.lua")
 local cmds, dispatched, rules, devices = {}, {}, {}, {}
 local monitors = {
     { name = "eDP-1", description = cfg.panels.top.desc, width = 2880, height = 1800, scale = 2, transform = 2,
@@ -37,7 +37,7 @@ local host = {
     is_tv = function() return false end, is_desk_monitor = function() return false end,
     place_workspaces = function() end, focus_ws = function() end, ws_step = function() end,
 }
-local setup = dofile(root .. "/yoga/hypr/yoga.lua")
+local setup = dofile(root .. "/hypr/yoga.lua")
 local M = setup(host)
 
 local function suspended()

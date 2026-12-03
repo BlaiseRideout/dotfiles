@@ -1243,5 +1243,5 @@ hl.bind("switch:off:Lid Switch", function() lid_changed(false) end, { locked = t
 -- every plugin and reloads). The Yoga module loads yoga/hypr/touch.lua here, last,
 -- once everything it binds to exists, in a pcall so a mistake there can't break
 -- this file; it does nothing without the Yoga's touchscreen. Notes:
--- docs/yoga-book/touch-ux.md.
+-- yoga/docs/touch-ux.md.
 yoga_hook("start")

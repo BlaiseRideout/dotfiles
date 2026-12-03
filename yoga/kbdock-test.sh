@@ -77,7 +77,7 @@ done
 if [ ! -r "$ATTR" ]; then
   echo "NO keyboard_position: the block driver did not probe. Probably wmidev_query_block failed or the"
   echo "returned id != 0x00060000 (-EIO), i.e. the Gen 10 protocol does not match this firmware."
-  echo "Check 'dmesg | tail -30'. This is the 'Gen 9 lacks the mechanism' outcome; see docs/yoga-book/kbdock.md."
+  echo "Check 'dmesg | tail -30'. This is the 'Gen 9 lacks the mechanism' outcome; see yoga/docs/kbdock.md."
   exit 2
 fi
 echo "initial keyboard_position = $(cat "$ATTR")  (0 detached, 1 / 2 docked)"

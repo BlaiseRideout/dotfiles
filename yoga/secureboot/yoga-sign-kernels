@@ -69,7 +69,7 @@ if [ ! -r "$CRT" ] || { [ "$check_only" = 0 ] && [ ! -r "$KEY" ]; }; then
 	cat >&2 <<EOF
 yoga-sign-kernels: !! cannot read the signing key/cert ($KEY, $CRT).
   The kernels in /boot are NOT signed by this run. With Secure Boot ON the machine
-  will not boot them. Put the key pair back (see docs/yoga-book/secureboot.md, "Back up the key pair")
+  will not boot them. Put the key pair back (see yoga/docs/secureboot.md, "Back up the key pair")
   and run /usr/local/sbin/yoga-sign-kernels as root.
 EOF
 	exit 1
@@ -87,7 +87,7 @@ yoga-sign-kernels: !! $CRT has SHA256 fingerprint
   but the enrolled one is
     $want
   (from $wsrc). Refusing: a kernel signed with this key does not boot
-  ("Access Denied"). Restore the original key pair from your offline backup (docs/yoga-book/secureboot.md,
+  ("Access Denied"). Restore the original key pair from your offline backup (yoga/docs/secureboot.md,
   "Back up the key pair"); dkms regenerates a NEW key + cert at those paths if either file is missing.
 EOF
 		exit 1

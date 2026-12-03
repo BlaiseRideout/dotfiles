@@ -15,7 +15,7 @@ dock and the pointer alone.
 
 This script decides NOTHING by itself: when and whether is `want.reserved` / `want.bar_hidden`
 in the state yoga-posture publishes ($XDG_RUNTIME_DIR/yoga/state.json, yoga/bin/yoga_state.py,
-docs/yoga-book/state-machine.md), where the dock debounce (DOCK_DEBOUNCE_S) and the hold on the
+yoga/docs/state-machine.md), where the dock debounce (DOCK_DEBOUNCE_S) and the hold on the
 keyboard's visibility live. It only applies the wish, and applies it again after a config reload
 (which resets the Lua side), when a try failed (both panels not lit yet), and every 10 s. When
 no fresh state exists (daemon down) it computes the same thing locally from the same functions,

@@ -2,7 +2,7 @@
 # Secure Boot setup for the Yoga Book 9i (hostname yoga-linux): rEFInd on the Windows
 # ESP boots the CachyOS kernels from the btrfs root directly; everything in the chain is
 # signed with the "Locally-generated rEFInd key" (refind_local), trusted through shim's MOK.
-# Full explanation, order of steps and recovery: docs/yoga-book/secureboot.md
+# Full explanation, order of steps and recovery: yoga/docs/secureboot.md
 #
 #   sudo yoga/secureboot/setup.sh --dry-run     show what would happen, change nothing
 #   sudo yoga/secureboot/setup.sh               do it (idempotent; run again any time)
@@ -335,7 +335,7 @@ if [ -r "$src_key" ] && [ -r "$src_crt" ]; then
 		run install -d -m 0700 "$KEYDIR"
 		run install -m 0600 "$src_key" "$KEY"
 		run install -m 0644 "$src_crt" "$CRT"
-		warn "the key was imported from $(dirname "$src_key"): that copy is still there (the Windows NTFS volume is not encrypted). Move it OFFLINE (encrypted USB / password manager) and delete it from Downloads. See docs/yoga-book/secureboot.md, 'Back up the key pair'."
+		warn "the key was imported from $(dirname "$src_key"): that copy is still there (the Windows NTFS volume is not encrypted). Move it OFFLINE (encrypted USB / password manager) and delete it from Downloads. See yoga/docs/secureboot.md, 'Back up the key pair'."
 	fi
 	# yoga-sign-kernels (pacman hook) refuses to sign when the cert no longer has this fingerprint
 	if [ "$DRY" = 0 ] && [ "$IS_ROOT" = 1 ]; then
@@ -467,7 +467,7 @@ note "btrfs root partition $root_dev (PARTUUID $BTRFS_PARTUUID), / is subvol '${
 # Options come from fixed sources, NOT /proc/cmdline (a rescue boot or a rEFInd prompt edit would
 # become permanent): root= and rootflags= from the mounted root, the rest from /etc/default/grub
 # (ansible keeps video=eDP-1:panel_orientation=upside_down there: the top panel is mounted upside
-# down). Check that Hyprland does not flip the panel a second time (docs/yoga-book/display.md §5).
+# down). Check that Hyprland does not flip the panel a second time (yoga/docs/display.md §5).
 root_uuid=$(findmnt -no UUID /)
 [ -n "$root_uuid" ] || die "cannot determine the filesystem UUID of /"
 OPTS=$(compose_opts "$root_uuid" "$root_sub" "$GRUB_DEFAULT_FILE") || die "cannot compose the kernel options from $GRUB_DEFAULT_FILE"
@@ -599,7 +599,7 @@ else
 	order_line="         no firmware entry for \\EFI\\refind\\shimx64.efi on PARTUUID $WIN_ESP_PARTUUID found in 'efibootmgr -v':
          create it (check disk/partition first): sudo efibootmgr -c -d /dev/nvme0n1 -p 1 -L rEFInd -l '\\EFI\\refind\\shimx64.efi'"
 fi
-say "7. Left for you (docs/yoga-book/secureboot.md has the reasoning)"
+say "7. Left for you (yoga/docs/secureboot.md has the reasoning)"
 cat <<EOF
   Secure Boot is already ON on this machine; the chain is shim -> rEFInd -> signed kernel.
   1. MOK: check that refind_local.cer is enrolled:

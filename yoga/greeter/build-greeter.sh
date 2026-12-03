@@ -2,7 +2,7 @@
 # Build noctalia-greeter with upstream PR #183 ("start fingerprint auth without pressing Enter",
 # [auth].auto_start_pam) merged in, as an UNPRIVILEGED user. Prints the binary's path.
 # ansible/yoga.yaml copies it to /usr/local/lib/yoga/ and points greetd at it
-# (docs/yoga-book/faceunlock.md). Delete this whole mechanism once #183 is in the packaged greeter.
+# (yoga/docs/faceunlock.md). Delete this whole mechanism once #183 is in the packaged greeter.
 #
 # Why: the greeter starts PAM (so Howdy, so the IR emitter) only when Enter is pressed. #183 starts it
 # when the password step appears. The installed package is v1.7.0; main is 7 commits past it and does

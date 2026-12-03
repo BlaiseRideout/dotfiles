@@ -6,7 +6,7 @@ and the orientation, classifies the posture (laptop, flat, book, tent, tablet,
 closed), and applies it: rotation, arrangement and on/off of the two eDP panels
 through Hyprland (yoga_set_posture() in yoga/hypr/yoga.lua, which keeps the docked
 external-monitor layout), a virtual SW_TABLET_MODE switch (uinput), and the
-on-screen keyboard (yoga-osk). Notes: docs/yoga-book/posture-daemon.md.
+on-screen keyboard (yoga-osk). Notes: yoga/docs/posture-daemon.md.
 
   yoga-posture daemon [--dry-run] [--no-switch] [--no-osk] [--debug]
   yoga-posture status                  # what the daemon thinks (or one reading without it)
@@ -26,7 +26,7 @@ mode follows the hinge, not the keyboard dock. The daemon is also the ONE author
 for the debounced dock position and everything derived from it (is the on-screen
 keyboard allowed, are the bottom screen's workspaces reserved, is its bar hidden...):
 it publishes $XDG_RUNTIME_DIR/yoga/state.json (yoga/bin/yoga_state.py,
-docs/yoga-book/state-machine.md) and enforces "no on-screen keyboard while docked".
+yoga/docs/state-machine.md) and enforces "no on-screen keyboard while docked".
 No third-party Python packages are needed.
 """
 import argparse
@@ -959,7 +959,7 @@ class TabletSwitch:
             fd = os.open(UINPUT, os.O_WRONLY | os.O_NONBLOCK)
         except OSError as e:
             self.note = f"{UINPUT}: {e.strerror}"
-            log(f"tablet-mode switch skipped ({self.note}); see docs/yoga-book/posture-daemon.md")
+            log(f"tablet-mode switch skipped ({self.note}); see yoga/docs/posture-daemon.md")
             return
         try:
             fcntl.ioctl(fd, self.UI_SET_EVBIT, self.EV_SW)
@@ -1089,7 +1089,7 @@ class Daemon:
         self.ring = collections.deque(maxlen=200)
         self.stop = False
         self.sock = None
-        # the effective state (docs/yoga-book/state-machine.md)
+        # the effective state (yoga/docs/state-machine.md)
         self.dock = yoga_state.DockTracker()
         self.osk_hold = yoga_state.Hold()
         self.osk_seen = False            # a wvkbd layer exists right now

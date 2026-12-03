@@ -5,7 +5,7 @@ OLED touchscreens, detachable Bluetooth keyboard) on **Arch/CachyOS with Hyprlan
 and pen, the keyboard dock, a virtual touchpad, posture (laptop/book/tent/tablet) handling, gestures,
 an on-screen keyboard, working speakers, Secure Boot.
 
-The code is in [`../../yoga/`](../../yoga/README.md); these pages say how to use it and what bites.
+The code is in [`../../yoga/`](../README.md); these pages say how to use it and what bites.
 The long investigation log from the first bring-up (measurements, dead ends) is kept outside this repo.
 
 ## What you need

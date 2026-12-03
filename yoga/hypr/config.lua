@@ -12,7 +12,7 @@
 --     panels' `transform` (0 normal, 1 90, 2 180, 3 270).
 --   * Touch/pen on the top screen lands on the bottom one, or is mirrored: see
 --     `touch` below.
--- Notes and what was verified: docs/yoga-book/display.md.
+-- Notes and what was verified: yoga/docs/display.md.
 
 return {
     -- Is this machine a Yoga Book 9i? True when any of these holds. The DMI name is
@@ -84,7 +84,7 @@ return {
         -- both screens came out inverted on both axes (a half turn off), so back to 1.
         -- (An earlier check had found the opposite for the 5-finger gestures.)
         rotation_sense = 1,
-        -- the virtual touchscreen made by yoga-touchpad (docs/yoga-book/touchpad.md)
+        -- the virtual touchscreen made by yoga-touchpad (yoga/docs/touchpad.md)
         -- carries the bottom panel's touches outside the touchpad strip: same panel,
         -- same transform (named without the prefix)
         virtual_bottom = "yoga-virtual-touchscreen-bottom",

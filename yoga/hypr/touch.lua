@@ -4,7 +4,7 @@
 -- config) and only does anything on a machine with the Yoga's touchscreen.
 -- Called with the module table and the host table (yoga.lua):
 --   local yoga, host = ...
--- Notes: docs/yoga-book/touch-ux.md.
+-- Notes: yoga/docs/touch-ux.md.
 --
 -- How the plugin gets in: hyprland.start runs `yoga-touch load` (hyprpm reload);
 -- loading a plugin makes Hyprland reload the config, and that second pass finds
@@ -69,7 +69,7 @@ end)
 -- On-screen keyboard from the keyboard side as well ($mod+k is KeePassXC)
 hl.bind("SUPER + ALT + k", sh(osk .. " toggle"), { locked = true, description = "Yoga: on-screen keyboard" })
 
--- Posture daemon controls (yoga/bin/yoga-posture, docs/yoga-book/posture-daemon.md).
+-- Posture daemon controls (yoga/bin/yoga-posture, yoga/docs/posture-daemon.md).
 -- SUPER+ALT+f: in tent or tablet, use the other panel. SUPER+ALT+p: force the
 -- next posture (laptop, book, tent, tablet, then back to automatic).
 -- SUPER+ALT+SHIFT+p: reset both panels to the plain laptop layout, whatever
@@ -80,7 +80,7 @@ hl.bind("SUPER + ALT + p", sh(posture .. " cycle"), { description = "Yoga: force
 hl.bind("SUPER + ALT + SHIFT + p", sh(posture .. " reset"),
         { locked = true, description = "Yoga: reset panels to the laptop layout" })
 
--- Virtual touchpad (yoga/bin/yoga-touchpad, docs/yoga-book/touchpad.md):
+-- Virtual touchpad (yoga/bin/yoga-touchpad, yoga/docs/touchpad.md):
 -- SUPER+ALT+t toggles it on/off by hand; it otherwise follows the keyboard dock.
 local touchpad = bin .. "/yoga-touchpad"
 hl.bind("SUPER + ALT + t", sh(touchpad .. " toggle"), { description = "Yoga: virtual touchpad on/off" })
@@ -91,7 +91,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd(touch .. " load")
 end)
 
--- Touchpad gestures (the virtual touchpad of yoga-touchpad, docs/yoga-book/touchpad.md).
+-- Touchpad gestures (the virtual touchpad of yoga-touchpad, yoga/docs/touchpad.md).
 -- hyprgrass only sees touchscreens, so the same 3/4/5-finger swipes are bound here as
 -- Hyprland's own gestures, which libinput feeds from touchpads (the real touchscreen gestures
 -- stay hyprgrass's). They run once, when the swipe is recognised (no live following).

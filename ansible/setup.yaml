@@ -11,14 +11,14 @@
 #   ansible-playbook setup.yaml -e desktop=openbox     # Openbox + tint2 machine
 #   ansible-playbook setup.yaml -e apps=false          # skip the desktop apps (already the default on uhnet)
 #   ansible-playbook setup.yaml -e hyprland=true       # ...plus Hyprland (default on nhuto, nhuto-Mint, yoga-linux)
-#   (on yoga-linux the Yoga Book 9i extras are in yoga.yaml, which this playbook includes)
+#   (on yoga-linux the Yoga Book 9i extras are in yoga/ansible/yoga.yaml, which this playbook includes)
 #   ansible-playbook setup.yaml -e build_sway=true     # apt: self-built Sway 1.11 + Waybar (default on nhuto-Mint; Waybar is built on pacman too)
 #   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto, nhuto-Mint)
 #   ansible-playbook setup.yaml -e t3code_update=true  # update the T3 Code AppImage (installed once, with the desktop apps)
 #
 # Tags, to run or skip a section (--tags yoga, --skip-tags gaming,sway-build):
 #   packages    the system package installs/upgrade (and the Yoga's, which are one pacman call)
-#   yoga        everything in yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
+#   yoga        everything in yoga/ansible/yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
 #   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's and the Yoga's)
 #   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
 #   nix         Nix, flakes and the Home Manager switch
@@ -1048,12 +1048,12 @@
           height = 1440
           refresh_rate = "Samsung Electric Company Odyssey G95C HNTY301994:240; AOC 24G15N AP15338Z04043:180"
 
-    # --- Yoga Book 9i (everything in yoga.yaml) ---------------------------------------
+    # --- Yoga Book 9i (everything in yoga/ansible/yoga.yaml) -----------------------------
     - name: Set up the Yoga Book 9i
       tags: [ always ]   # the include itself always runs; yoga.yaml's sections carry their own tags, and
                          # `apply` adds yoga to all of them (--skip-tags yoga skips the lot)
       ansible.builtin.include_tasks:
-        file: yoga.yaml
+        file: ../yoga/ansible/yoga.yaml
         apply:
           tags: [ yoga ]
       when: ansible_facts['hostname'] == 'yoga-linux'

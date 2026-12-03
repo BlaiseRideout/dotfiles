@@ -1,6 +1,6 @@
 # Everything specific to the Lenovo Yoga Book 9i (hostname yoga-linux), pulled in by
 # setup.yaml's "Set up the Yoga Book 9i" task, which only runs there. Notes for each piece
-# are in docs/yoga-book/*.md. The switches (yoga_kbdock, yoga_touchpad, yoga_platform, ...)
+# are in yoga/docs/*.md. The switches (yoga_kbdock, yoga_touchpad, yoga_platform, ...)
 # are set by the first task below; override them with -e, e.g.
 #   ansible-playbook setup.yaml -e yoga_amp_firmware=$HOME/yoga-audio/TAS2XXX38F8.bin
 #   ansible-playbook setup.yaml -e yoga_charge_limit=true -e yoga_sshd=true
@@ -12,14 +12,14 @@
   ansible.builtin.set_fact:
     # DKMS build of lenovo-yb9-kbdock with the 13IMU9's DMI name (83FF) added, plus the
     # udev rule that keeps its input device away from libinput (yoga/kbdock-dkms,
-    # yoga/udev; notes in docs/yoga-book/kbdock.md).
+    # yoga/udev; notes in yoga/docs/kbdock.md).
     yoga_kbdock: "{{ pkg_mgr == 'pacman' }}"
     kbdock_version: "{{ lookup('ansible.builtin.file', playbook_dir + '/../yoga/kbdock-dkms/dkms.conf') | regex_search('PACKAGE_VERSION=\"([^\"]+)\"', '\\1') | first }}"
     # Virtual touchpad / posture daemon (python, evdev): python-evdev, a uinput module, and
     # udev rules giving the logged-in user /dev/uinput and the bottom touchscreen's evdev
     # node (yoga/udev/62-yoga-touchpad.rules).
     yoga_touchpad: "{{ pkg_mgr == 'pacman' }}"
-    # Platform fixes (notes in docs/yoga-book/platform.md):
+    # Platform fixes (notes in yoga/docs/platform.md):
     # yoga_amp_firmware: path of a TAS2XXX38F8.bin for the speaker amp (no public copy
     #   exists yet; see platform.md), e.g. -e yoga_amp_firmware=$HOME/yoga-audio/TAS2XXX38F8.bin
     # yoga_charge_limit: Lenovo conservation mode (stop charging early, kinder to a laptop
@@ -29,18 +29,18 @@
     yoga_charge_limit: false
     # keyd home row mods for the Yoga's own Bluetooth keyboard only (17ef:616a), ported from
     # the ZMK keymap; other keyboards (ZMK boards with the mods in firmware) are not
-    # grabbed (yoga/keyd, docs/yoga-book/homerow-mods.md).
+    # grabbed (yoga/keyd, yoga/docs/homerow-mods.md).
     yoga_homerow_mods: "{{ pkg_mgr == 'pacman' }}"
-    # Gaming stack (docs/yoga-book/steam.md). CSP has a separate opt-in role.
+    # Gaming stack (yoga/docs/steam.md). CSP has a separate opt-in role.
     yoga_gaming: "{{ pkg_mgr == 'pacman' and apps | bool }}"
-    # Touch UX (docs/yoga-book/touch-ux.md): hyprpm and what it needs to build hyprgrass
+    # Touch UX (yoga/docs/touch-ux.md): hyprpm and what it needs to build hyprgrass
     # (cmake, glm), wvkbd (built from yoga/wvkbd) as the on-screen keyboard.
     # yoga_sshd (off by default, it opens a port): enable sshd as a way back should a
     # plugin ever lock the touch screen up, -e yoga_sshd=true
     yoga_touch: "{{ pkg_mgr == 'pacman' and hyprland | bool }}"
     yoga_sshd: false
     # Greeter that starts face unlock without Enter (upstream PR #183, built from
-    # yoga/greeter; docs/yoga-book/faceunlock.md). It falls back to the packaged greeter by
+    # yoga/greeter; yoga/docs/faceunlock.md). It falls back to the packaged greeter by
     # itself if the binary is unusable. Needs yoga_faceunlock_pam. Off: -e yoga_greeter_pr183=false
     yoga_greeter_pr183: true
   tags: always
@@ -478,9 +478,9 @@
 # written on this machine, and the greeter's own log names the same two (eDP-1,
 # eDP-2). Other outputs (the desk's monitors) are not listed, so the greeter
 # appends them to the right with automatic scale. Which connector is the top
-# panel is unverified (docs/yoga-book/login.md): swap the two vars below, or
+# panel is unverified (yoga/docs/login.md): swap the two vars below, or
 # add yoga_greeter_transforms (e.g. "eDP-1:180"), after the identify step in
-# docs/yoga-book/hardware.md. Applies at the next boot or `systemctl restart
+# yoga/docs/hardware.md. Applies at the next boot or `systemctl restart
 # greetd` (which ends the running session; not done here).
 - name: Give the Yoga Book's login screen both panels, stacked
   tags: [ greeter ]
@@ -553,7 +553,7 @@
 # be soft-blocked (systemd-rfkill restores the saved block state at boot, and it
 # is saved as blocked right now), bluetoothd must start at boot and power the
 # adapter on. Pairing and trusting the keyboard is a one-time manual step
-# (docs/yoga-book/login.md).
+# (yoga/docs/login.md).
 - name: Power the Bluetooth adapter on automatically (Yoga Book)
   when: ansible_facts['hostname'] == 'yoga-linux' and pkg_mgr == 'pacman'
   become: true
@@ -584,7 +584,7 @@
     state: "{{ 'restarted' if bluetooth_conf is changed else 'started' }}"
 
 # Home row mods on the Bluetooth keyboard, ported from the ZMK keymap
-# (yoga/keyd/yoga-bt-kb.conf, docs/yoga-book/homerow-mods.md). keyd only grabs the
+# (yoga/keyd/yoga-bt-kb.conf, yoga/docs/homerow-mods.md). keyd only grabs the
 # keyboard named in the config's [ids] (17ef:616a), so other keyboards (ZMK boards with
 # the mods in firmware) are untouched. Off with -e yoga_homerow_mods=false.
 - name: Install the Yoga keyboard's home row mods config
@@ -604,7 +604,7 @@
     enabled: true
     state: "{{ 'restarted' if keyd_conf is changed else 'started' }}"
 
-# --- Yoga Book platform (docs/yoga-book/platform.md) ----------------------------
+# --- Yoga Book platform (yoga/docs/platform.md) ----------------------------
 # The speaker amp (TAS2781, codec SSID 17aa:38f8) wants TAS2XXX38F8.bin, which
 # linux-firmware does not have: without it the speakers play untuned (thin, no
 # bass). Install a copy you extracted/obtained yourself (-e yoga_amp_firmware=...);
@@ -635,7 +635,7 @@
 # The top panel is mounted upside down. The kernel's panel_orientation tells the boot console
 # and framebuffer (before Hyprland) which way up it is. The rEFInd entries that boot now get
 # the same word from yoga/secureboot/setup.sh; this is the GRUB fallback. Not covered: whether
-# Hyprland then flips the panel twice (docs/yoga-book/display.md section 5).
+# Hyprland then flips the panel twice (yoga/docs/display.md section 5).
 - name: Tell GRUB the top panel is upside down (Yoga Book)
   when: yoga_platform | bool
   become: true
@@ -651,7 +651,7 @@
       ansible.builtin.command: grub-mkconfig -o /boot/grub/grub.cfg
       when: yoga_grub_video is changed
 
-# IR face unlock (Howdy Next, AUR; docs/yoga-book/faceunlock.md). The IR camera is
+# IR face unlock (Howdy Next, AUR; yoga/docs/faceunlock.md). The IR camera is
 # /dev/video2 (the "Integrated Camera: Integrated I" node, GREY 640x360); its emitter
 # strobes by itself while the node streams, so linux-enable-ir-emitter is not needed.
 # The camera is addressed by its USB port path (the by-id links only exist for the RGB
@@ -817,7 +817,7 @@
         state: started
         daemon_reload: "{{ yoga_charge_unit is changed }}"
 
-# --- Yoga Book gaming (docs/yoga-book/steam.md; CSP is in the dotfiles csp/) -------------------
+# --- Yoga Book gaming (yoga/docs/steam.md; CSP is in the dotfiles csp/) -------------------
 # multilib is already on in CachyOS's pacman.conf; Steam and every lib32-* package
 # come from it. cachyos-gaming-meta brings proton-cachyos-slr (Steam compatibility
 # tool), wine-cachyos-opt, umu-launcher, winetricks, protontricks and the 32-bit
@@ -835,7 +835,7 @@
   changed_when: false
 
 
-# --- Yoga Book Secure Boot (docs/yoga-book/secureboot.md) -------------------------------
+# --- Yoga Book Secure Boot (yoga/docs/secureboot.md) -------------------------------
 # Only the repeatable, key-free parts. The one-off ESP work (Windows ESP: signed btrfs
 # driver, rEFInd entries) and the MOK/firmware steps are NOT here: they are
 # yoga/secureboot/setup.sh, which a person runs once as root. The private key
@@ -882,7 +882,7 @@
   ansible.builtin.debug:
     msg: >-
       Secure Boot kernel signing skipped: /etc/refind.d/keys/refind_local.{key,crt} not found.
-      Run yoga/secureboot/setup.sh as root once (docs/yoga-book/secureboot.md); this playbook
+      Run yoga/secureboot/setup.sh as root once (yoga/docs/secureboot.md); this playbook
       does not carry the private key.
 
 - name: Install the kernel signing hook and the DKMS signing config (Yoga Book)

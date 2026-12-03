@@ -2,7 +2,7 @@
 # Runs every offline check for the yoga tree. Quiet on success, tail of the output on failure.
 # Nothing here touches the live session (the sims use a scratch XDG_RUNTIME_DIR/HOME and stubs).
 set -u
-ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 cd "$ROOT" || exit 1
 export PYTHONDONTWRITEBYTECODE=1
 start=$SECONDS
@@ -20,26 +20,26 @@ suite() {   # name cmd...
 }
 
 pyfiles=(); bashfiles=()
-for f in yoga/bin/*; do
+for f in bin/*; do
     [ -f "$f" ] || continue
     case "$(head -n1 "$f")" in
         *python3*) pyfiles+=("$f") ;;
         *bash*|'#!/bin/sh'*) bashfiles+=("$f") ;;
     esac
 done
-bashfiles+=(yoga/wvkbd/build.sh yoga/hyprgrass/build.sh yoga/secureboot/*.sh yoga/secureboot/yoga-sign-kernels)
+bashfiles+=(wvkbd/build.sh hyprgrass/build.sh secureboot/*.sh secureboot/yoga-sign-kernels)
 
 syntax_py() { for f in "${pyfiles[@]}"; do python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" || return 1; done; }
 syntax_sh() { for f in "${bashfiles[@]}"; do bash -n "$f" || { echo "$f"; return 1; }; done; }
-keyd() { python3 -I yoga/keyd/gen.py | diff -u yoga/keyd/yoga-bt-kb.conf -; }
+keyd() { python3 -I keyd/gen.py | diff -u keyd/yoga-bt-kb.conf -; }
 luat() {
     local l; l=$(command -v luajit || command -v lua) || return 99
-    XDG_RUNTIME_DIR=$scratch HOME=$scratch YOGA_DIR=$scratch "$l" yoga/tests/yoga-lua-test.lua "$ROOT"
+    XDG_RUNTIME_DIR=$scratch HOME=$scratch YOGA_DIR=$scratch "$l" tests/yoga-lua-test.lua "$ROOT"
 }
 
-suite state-sim        python3 yoga/tests/state-sim.py
-suite touchpad-selftest python3 yoga/bin/yoga-touchpad selftest
-suite palm-sim         python3 yoga/tests/palm-sim.py
+suite state-sim        python3 tests/state-sim.py
+suite touchpad-selftest python3 bin/yoga-touchpad selftest
+suite palm-sim         python3 tests/palm-sim.py
 if command -v luajit >/dev/null || command -v lua >/dev/null; then
     suite yoga-lua-test luat
 else

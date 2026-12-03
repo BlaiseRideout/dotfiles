@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """yoga-palm: palm rejection for the Yoga Book's touchscreens. Run by yoga-palm.service.
-Notes, measurements and tuning: docs/yoga-book/palm.md.
+Notes, measurements and tuning: yoga/docs/palm.md.
 
 The touch controller reports only a position per contact (no size, no pressure, and its
 "confidence" palm flag is never cleared), so a palm cannot be told from a finger by what one
@@ -74,7 +74,7 @@ REASSERT_S = 5.0         # a config reload resets the Lua side
 RETRY_S = 1.0
 OK_ANSWERS = ("suppressed", "released", "unchanged")
 
-# report ids of the touch interface (USB 17ef:6161, interface 3; docs/yoga-book/palm.md). The
+# report ids of the touch interface (USB 17ef:6161, interface 3; yoga/docs/palm.md). The
 # kernel names the nodes in the same order: the first touch report is "Touchscreen Top". Verify
 # on a given unit with `yoga-palm watch --dry --log` (touch the top panel, the log says "top").
 TOUCH_IDS = {48: "top", 56: "bottom"}

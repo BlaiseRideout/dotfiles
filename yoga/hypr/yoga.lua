@@ -2,7 +2,7 @@
 -- the docked layout, lid handling, the bottom screen reserved for the keyboard,
 -- touch and pen mapping, the Noctalia bar lists. Loaded by hyprland.lua only when
 -- Yoga hardware is present (yoga/README.md), in a pcall, so a mistake here can never
--- break the main config. Tunables: config.lua. Notes: docs/yoga-book/ (display.md,
+-- break the main config. Tunables: config.lua. Notes: yoga/docs/ (display.md,
 -- posture-daemon.md, touchpad.md, touch-ux.md).
 --
 -- The file returns a function; hyprland.lua calls it once, with its host table:
@@ -41,7 +41,7 @@ return function(host)
 
     local M = {}
 
-    -- Posture. The posture daemon (yoga/bin/yoga-posture, docs/yoga-book/
+    -- Posture. The posture daemon (yoga/bin/yoga-posture, yoga/docs/
     -- posture-daemon.md) decides which panels are lit, how each is rotated and how
     -- they are arranged, and hands that to yoga_set_posture() below through
     -- `hyprctl repl`. Everything else (the docked layout, workspaces, clamshell)
@@ -934,7 +934,7 @@ return function(host)
             -- it never undoes the other.
             { "yoga-virtual-touchpad", bottom_panel, nil, "", "bottom", { natural_scroll = true } },   -- 6th: pad
         }
-        -- Palm suppression: yoga/bin/yoga-palm (docs/yoga-book/palm.md) switches a touchscreen
+        -- Palm suppression: yoga/bin/yoga-palm (yoga/docs/palm.md) switches a touchscreen
         -- node off while it sees a palm or the pen near it. Kept here, not just applied once, so
         -- a posture change (yoga_apply_devices) cannot switch a suppressed node back on.
         yoga_touch_suppressed = {}

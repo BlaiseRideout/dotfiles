@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""palm-probe: read-only: is the touch report rate a contact-size signal? Measures what docs/yoga-book/palm.md tabulates. Run with sudo (or once yoga/udev/64-yoga-palm.rules is in: without)."""
+"""palm-probe: read-only: is the touch report rate a contact-size signal? Measures what yoga/docs/palm.md tabulates. Run with sudo (or once yoga/udev/64-yoga-palm.rules is in: without)."""
 import glob, os, select, statistics as st, time
 dev = next("/dev/" + os.path.basename(p) for p in glob.glob("/sys/class/hidraw/hidraw*")
            if "/3-6:1.3/" in os.path.realpath(p + "/device"))

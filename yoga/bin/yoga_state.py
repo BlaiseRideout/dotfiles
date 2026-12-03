@@ -12,7 +12,7 @@ the shell scripts yoga-osk and yoga-osk-lockwatch:
   python3 -I yoga_state.py osk-plan        # everything yoga-osk needs to show, as shell assignments (below)
   python3 -I yoga_state.py keyboard        # exit 0 and the name when a USB keyboard is connected, else exit 1
 
-Model and invariants: docs/yoga-book/state-machine.md. Nothing here touches the
+Model and invariants: yoga/docs/state-machine.md. Nothing here touches the
 session; the pure functions (DockTracker, Hold, derive) are what yoga/tests/state-sim.py drives.
 
 Environment overrides (tests, other machines): YOGA_DOCK_FILE (the keyboard_position

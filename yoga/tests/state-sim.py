@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """state-sim: replay the Yoga's keyboard / on-screen keyboard / posture interactions against a
-FAKE world and assert the invariants of docs/yoga-book/state-machine.md.
+FAKE world and assert the invariants of yoga/docs/state-machine.md.
 
 Nothing here touches the real session: a temporary XDG_RUNTIME_DIR and HOME, the dock sysfs file
 replaced by a temp file (YOGA_DOCK_FILE), hyprctl / wvkbd / pgrep / notify-send / noctalia
 replaced by stubs first in PATH, uinput, systemd-inhibit and the real Hyprland socket never
 opened. It does not grab a touchscreen (yoga-touchpad runs with dry=True).
 
-  python3 yoga/tests/state-sim.py            # everything
-  python3 yoga/tests/state-sim.py -k slide   # scenarios whose name contains "slide"
-  python3 yoga/tests/state-sim.py -v         # also print each scenario's event log
+  python3 tests/state-sim.py            # everything
+  python3 tests/state-sim.py -k slide   # scenarios whose name contains "slide"
+  python3 tests/state-sim.py -v         # also print each scenario's event log
 
 Part 1 (virtual clock): the real yoga_state, yoga-posture Daemon, yoga-touchpad Daemon and
 yoga-bottom-reserve Watcher, driven tick by tick at their real cadences, with a world model for
@@ -34,9 +34,9 @@ import textwrap
 import threading
 import time
 
-ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
-BIN = os.environ.get("YOGA_SIM_BIN") or os.path.join(ROOT, "yoga", "bin")   # (a mutated copy, to see the tests fail)
-CSV = os.path.join(ROOT, "docs", "yoga-book", "survey-output", "postures.csv")
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+BIN = os.environ.get("YOGA_SIM_BIN") or os.path.join(ROOT, "bin")   # (a mutated copy, to see the tests fail)
+CSV = os.path.join(ROOT, "docs", "survey-output", "postures.csv")
 
 # ---- isolated environment, before anything is imported ------------------------------------------
 TMP = tempfile.mkdtemp(prefix="yoga-sim-")
@@ -1343,7 +1343,7 @@ def part3():
         return
     rt = os.path.join(TMP, "lua-run")
     os.makedirs(rt)
-    p = subprocess.run([lua, os.path.join(ROOT, "yoga", "tests", "yoga-lua-test.lua"), ROOT], capture_output=True, text=True,
+    p = subprocess.run([lua, os.path.join(ROOT, "tests", "yoga-lua-test.lua"), ROOT], capture_output=True, text=True,
                        env=dict(os.environ, XDG_RUNTIME_DIR=rt), timeout=60)
     print("  " + (p.stdout + p.stderr).strip().replace("\n", "\n  "))
     check(p.returncode == 0, "yoga-lua-test.lua")

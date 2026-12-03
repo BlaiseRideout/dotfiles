@@ -14,7 +14,7 @@ boundary. The front edge of the strip (the side nearest you) is a bar of two mou
 buttons, left and right: a finger that starts there holds BTN_LEFT / BTN_RIGHT on the
 same virtual touchpad until it lifts (one device: libinput sees a touchpad with
 physical buttons, so tap-to-click stays the system's touchpad setting), so you can
-press with one thumb and drag on the pad with a finger. Notes: docs/yoga-book/touchpad.md.
+press with one thumb and drag on the pad with a finger. Notes: yoga/docs/touchpad.md.
 
   yoga-touchpad status             # what it is doing and why
   yoga-touchpad on | off           # force the touchpad on (default front strip) / off
@@ -117,7 +117,7 @@ DEFAULTS = {
     },
     "screen": {"name": "Yoga Virtual Touchscreen Bottom"},
     "hyprland": {"poke": True},  # run yoga_apply_devices() after the devices appear
-    # Palms (docs/yoga-book/touchpad.md, "Palms"). The controller reports no contact size, so a palm
+    # Palms (yoga/docs/touchpad.md, "Palms"). The controller reports no contact size, so a palm
     # is caught two ways here: yoga-palm (the frame-density detector) tells this daemon over the
     # control socket, and every touchpad/button contact is let go and ignored until it lifts; and
     # under the on-screen keyboard, a touchpad or button contact that starts while a key is down or

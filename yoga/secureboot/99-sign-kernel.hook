@@ -1,5 +1,5 @@
 # Sign the kernels in /boot after every kernel install/upgrade, for Secure Boot
-# (docs/yoga-book/secureboot.md). Installed to /etc/pacman.d/hooks/.
+# (yoga/docs/secureboot.md). Installed to /etc/pacman.d/hooks/.
 #
 # Why this trigger: the kernel packages (linux-cachyos, linux-cachyos-lts, ...) only
 # ship /usr/lib/modules/<ver>/vmlinuz. /boot/vmlinuz-<pkgbase> is a COPY made by

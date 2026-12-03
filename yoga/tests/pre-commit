@@ -1,22 +1,13 @@
 #!/usr/bin/env bash
-# Versioned pre-commit hook. Install: ln -s ../../yoga/tests/pre-commit .git/hooks/pre-commit
+# Versioned pre-commit hook. Install from the root of this repo:
+#   ln -s ../../tests/pre-commit "$(git rev-parse --git-path hooks)/pre-commit"
+# (inside a checkout that is a submodule, `git rev-parse --git-path hooks` names the hooks dir
+# under the superproject's .git/modules/; link the absolute path of tests/pre-commit there.)
 # It checks what is STAGED, not the working tree: the index is exported to a temp dir and the
-# checks run there (run-all and the playbook find their files relative to their own location).
-ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
-cd "$ROOT" || exit 1
-staged=$(git diff --cached --name-only)
-rc=0
-if grep -qE '^(yoga|docs/yoga-book|ansible)/' <<<"$staged"; then
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/yoga-precommit.XXXXXX") || exit 1
-    trap 'rm -rf -- "$tmp"' EXIT
-    git checkout-index -a --prefix="$tmp/" || { echo "FAIL  could not export the index"; exit 1; }
-    if grep -qE '^(yoga|docs/yoga-book)/' <<<"$staged"; then
-        "$tmp/yoga/tests/run-all" || rc=1
-    fi
-    if grep -q '^ansible/' <<<"$staged" && command -v ansible-playbook >/dev/null; then
-        # stdin from /dev/null: ansible.cfg has become_ask_pass
-        (cd "$tmp/ansible" && ansible-playbook --syntax-check setup.yaml </dev/null >/dev/null) \
-            && echo "ok    ansible syntax" || { echo "FAIL  ansible syntax"; rc=1; }
-    fi
-fi
-exit $rc
+# checks run there (run-all finds its files relative to its own location).
+cd "$(git rev-parse --show-toplevel)" || exit 1
+[ -n "$(git diff --cached --name-only)" ] || exit 0
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/yoga-precommit.XXXXXX") || exit 1
+trap 'rm -rf -- "$tmp"' EXIT
+git checkout-index -a --prefix="$tmp/" || { echo "FAIL  could not export the index"; exit 1; }
+"$tmp/tests/run-all"

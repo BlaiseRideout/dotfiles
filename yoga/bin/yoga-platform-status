@@ -2,7 +2,7 @@
 # Yoga Book 9i (13IMU9) platform health in one screen: speaker amp firmware,
 # Bluetooth, power profile, battery charge mode, suspend counters, ambient light
 # sensor and the IR camera node. Read-only and needs no root.
-# Notes and the fixes behind each line: docs/yoga-book/platform.md.
+# Notes and the fixes behind each line: yoga/docs/platform.md.
 #
 #   yoga-platform-status            # everything
 #   yoga-platform-status als        # live ambient light readings (cover the sensor, shine a light)

@@ -1,11 +1,12 @@
 # Yoga Book 9i on Linux
 
 Everything specific to the Lenovo Yoga Book 9i (13IMU9, two OLED touchscreens and
-a detachable Bluetooth keyboard) in one tree. The tree has no path into the rest
-of the dotfiles except the two hand-over points below, so it can be split into its
-own repository (`git subtree split --prefix=yoga`). Machines that are not a Yoga
-do not link, load or run anything in it. The write-ups (what was measured, why) are
-in `docs/yoga-book/`.
+a detachable Bluetooth keyboard), for Hyprland on CachyOS / Arch. It is used as a
+git submodule at `yoga/` in [the dotfiles](https://github.com/BlaiseRideout/dotfiles),
+whose Hyprland config, Home Manager flake and Ansible playbook load it through the
+hand-over points below; paths in comments written as `yoga/...` mean this repo.
+Machines that are not a Yoga do not link, load or run anything in it. The write-ups
+(what was measured, why) are in `docs/`.
 
 ## Layout
 
@@ -17,7 +18,9 @@ in `docs/yoga-book/`.
 | `hypr/` | The Hyprland side: `config.lua` (the tunables), `yoga.lua` (the module), `touch.lua` (gestures, keyboard binds, rescue bind; loaded by the module) |
 | `noctalia/host.toml` | The Yoga's Noctalia bar |
 | `nix/module.nix` | Home Manager module that links all of the above, plus the WirePlumber software-volume rule |
-| `kbdock-dkms/`, `udev/`, `wvkbd/`, `keyd/`, `secureboot/`, `kbdock-test.sh`, `bt-import-windows-keys.py` | System side, installed by `ansible/yoga.yaml` (kernel module for the keyboard dock, udev rules, the patched on-screen keyboard, Secure Boot signing). They live here already and `ansible/yoga.yaml` reaches them as `{{ playbook_dir }}/../yoga/...`; the playbook itself is still in `ansible/` |
+| `kbdock-dkms/`, `udev/`, `wvkbd/`, `keyd/`, `secureboot/`, `kbdock-test.sh`, `bt-import-windows-keys.py` | System side, installed by `ansible/yoga.yaml` (kernel module for the keyboard dock, udev rules, the patched on-screen keyboard, Secure Boot signing) |
+| `ansible/yoga.yaml` | The root side, as tasks included by the dotfiles' `ansible/setup.yaml` (which supplies `pkg_mgr`, `hyprland`, `noctalia`, ...); it reaches this tree as `{{ playbook_dir }}/../yoga/...` |
+| `docs/` | The write-ups |
 
 Scripts find their siblings through their own real path (`readlink -f $0`), so they
 work from the checkout as well as through the links.
@@ -26,10 +29,10 @@ work from the checkout as well as through the links.
 
 1. **Home Manager** (`nix/module.nix`): `home/hosts/yoga-linux.nix` imports it and sets
    `yoga.enable = true`. Options: `yoga.sourceDir` (the checkout of this tree,
-   default `~/.dotfiles/yoga`), `yoga.noctalia.linkHost`, `yoga.clipStudio.enable`.
+   default `~/.dotfiles/yoga`), `yoga.noctalia.linkHost`.
    It links `bin/*` into `~/.local/bin`, the services into `~/.config/systemd/user`
    (plus the `graphical-session.target.wants` links), `noctalia/host.toml` as
-   `~/.config/noctalia/host.toml`, and installs the Clip Studio Paint launcher entry.
+   `~/.config/noctalia/host.toml`.
    Links point into the checkout, so edits apply without a rebuild. New files must
    be `git add`ed before `home-manager switch --flake ~/.dotfiles` (flakes only see
    tracked files).
@@ -39,7 +42,8 @@ work from the checkout as well as through the links.
    load `hypr/yoga.lua`, in a `pcall`, and keep the result in the global `yoga`. A
    missing tree, a broken `config.lua` or `yoga.lua` just means no `yoga` (plus a
    notification when the files exist but fail); the shared config never depends on it.
-3. **System**: `ansible/yoga.yaml` (gated on the hostname `yoga-linux`).
+3. **System**: `ansible/yoga.yaml`, included by the dotfiles' `ansible/setup.yaml` as
+   `../yoga/ansible/yoga.yaml` (gated on the hostname `yoga-linux`).
 
 ### Is this a Yoga? (`detect` in `hypr/config.lua`)
 
@@ -98,7 +102,7 @@ bottom screen's workspaces reserved, is its bar hidden, may the touchpad grab) a
 `$XDG_RUNTIME_DIR/yoga/state.json` four times a second. yoga-touchpad, yoga-bottom-reserve, yoga-osk
 and yoga-osk-lockwatch read it, and compute the same thing themselves with the same code when there
 is no fresh file (daemon down, crashed, stalled for 3 s). The explicit model, the invariants and
-every transition: `docs/yoga-book/state-machine.md`. `python3 -I yoga/bin/yoga_state.py show` prints
+every transition: `docs/state-machine.md`. `python3 -I yoga/bin/yoga_state.py show` prints
 the live state.
 
 ## Hardware assumptions (all in `hypr/config.lua`)
@@ -129,12 +133,12 @@ edit `hypr/config.lua`.
 
 ## Testing without the session
 
-`yoga/tests/run-all` runs everything below in one go (the sims, the Lua test, syntax checks of the
-scripts, and that `yoga/keyd/yoga-bt-kb.conf` matches `gen.py`); quiet when all pass. To run it before
-every commit that touches `yoga/` or `docs/yoga-book/` (and an ansible syntax check when `ansible/` is
-staged): `ln -s ../../yoga/tests/pre-commit .git/hooks/pre-commit`.
+`tests/run-all` runs everything below in one go (the sims, the Lua test, syntax checks of the
+scripts, and that `keyd/yoga-bt-kb.conf` matches `gen.py`); quiet when all pass. To run it before
+every commit: `ln -s "$PWD/tests/pre-commit" "$(git rev-parse --git-path hooks)/pre-commit"` from
+the root of this repo.
 
-`python3 yoga/tests/state-sim.py` replays the dock / on-screen keyboard / posture scenarios (slides,
+`python3 tests/state-sim.py` replays the dock / on-screen keyboard / posture scenarios (slides,
 docking with the keyboard up, posture changes, fold glitch, daemon restarts, reloads, resume, lock
 screen) against the real code with a fake dock file and stubbed `hyprctl`/`wvkbd`, and checks the
 invariants; it touches nothing of the session.
@@ -145,9 +149,9 @@ check on the live session. A plain `lua`/`luajit` with a stubbed `hl` table can 
 `hyprland.lua` with `HOME`, `XDG_RUNTIME_DIR` and `YOGA_DIR` pointed elsewhere;
 `YOGA_DIR=/nonexistent` is the "no Yoga module" path.
 
-## Where the write-ups are (`docs/yoga-book/`)
+## Where the write-ups are (`docs/`)
 
-Start with `docs/yoga-book/README.md` (what you need, the ten mistakes worth avoiding), then `install.md`
+Start with `docs/README.md` (what you need, the ten mistakes worth avoiding), then `install.md`
 (the order that works) and `troubleshooting.md` (symptom, cause, fix). The long investigation log from the
 first bring-up is kept outside this repo.
 
@@ -163,13 +167,7 @@ first bring-up is kept outside this repo.
 | `login.md`, `secureboot.md`, `platform.md`, `homerow-mods.md` | greeter, Secure Boot signing, audio/suspend/power, keyd |
 | `steam.md` | games (Clip Studio Paint is in the dotfiles, `csp/clip-studio.md`) |
 
-Outside the tree: `scripts/lock.sh` builds a hyprlock config with upright screenshot backgrounds for
-the rotated top panel on a Yoga (and is the stock lock everywhere else); `ansible/yoga.yaml` holds
-the system side; `.config/hypr/hyprland.lua` sets `render.send_content_type = false` for everyone.
-
-## Rolling back this layout
-
-`git mv` the directories back (`bin/*` to `.local/bin`, `systemd/*` to
-`.config/systemd/user`, `noctalia/host.toml` to `.config/noctalia/hosts/yoga-linux.toml`),
-restore the old `home/hosts/yoga-linux.nix` and `hyprland.lua` from version control or
-a backup, `git add`, and `home-manager switch --flake ~/.dotfiles`.
+In the dotfiles, outside this repo: `scripts/lock.sh` builds a hyprlock config with upright
+screenshot backgrounds for the rotated top panel on a Yoga (and is the stock lock everywhere else);
+`.config/hypr/hyprland.lua` sets `render.send_content_type = false` for everyone; Clip Studio Paint
+under Wine is in `csp/`.

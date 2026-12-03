@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """palm-sim: yoga/bin/yoga-palm against synthetic touch-controller reports.
 
-No hardware, no Hyprland: reports are built in the controller's real 57-byte layout (docs/yoga-book/
+No hardware, no Hyprland: reports are built in the controller's real 57-byte layout (yoga/docs/
 palm.md) and fed to the detector with a virtual clock; the actuator is a recording stub. The
 traffic patterns are the ones measured on the unit (a fingertip arrives every 8 ms frame; a palm
 drops most frames; a palm's contacts jump).
 
-  python3 yoga/tests/palm-sim.py
+  python3 tests/palm-sim.py
 """
 import importlib.machinery
 import importlib.util
@@ -14,9 +14,9 @@ import os
 import random
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "yoga", "bin"))
-loader = importlib.machinery.SourceFileLoader("yoga_palm", os.path.join(ROOT, "yoga", "bin", "yoga-palm"))
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "bin"))
+loader = importlib.machinery.SourceFileLoader("yoga_palm", os.path.join(ROOT, "bin", "yoga-palm"))
 spec = importlib.util.spec_from_loader("yoga_palm", loader)
 palm = importlib.util.module_from_spec(spec)
 loader.exec_module(palm)

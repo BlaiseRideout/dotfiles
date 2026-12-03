@@ -8,7 +8,7 @@
 # key presses. Nothing here touches the lock itself.
 #
 # Shown only while the physical keyboard is undocked: with it docked there is a keyboard
-# already (yoga-osk refuses to show it then; the published state, docs/yoga-book/state-machine.md,
+# already (yoga-osk refuses to show it then; the published state, yoga/docs/state-machine.md,
 # decides). It is shown when the lock appears, and AGAIN while locked when
 #   - the physical keyboard is undocked (it was hidden when it docked), or
 #   - a posture or panel change put it away (yoga-posture hides it on every one: it was laid

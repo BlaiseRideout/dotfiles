@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Face unlock for a lock screen that has been up a while (Yoga Book; docs/yoga-book/faceunlock.md).
+"""Face unlock for a lock screen that has been up a while (Yoga Book; yoga/docs/faceunlock.md).
 
 hyprlock runs its PAM stack (Howdy first) once, when it starts, and then only again after a
 wrong password. Wake the screen from idle and the face scan from minutes ago is long over, so
