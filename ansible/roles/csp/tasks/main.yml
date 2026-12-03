@@ -27,7 +27,7 @@
   ansible.builtin.command:
     argv:
       - "{{ role_path }}/files/configure-bottle.sh"
-      - "{{ csp_repo }}/docs/yoga-book"
+      - "{{ csp_repo }}/csp"
       - "{{ csp_data }}"
       - "{{ csp_renderer }}"
       - "{{ csp_dxvk | bool | lower }}"
@@ -59,7 +59,7 @@
 - name: Install the Wine launcher
   when: not csp_launcher.stat.exists
   ansible.builtin.file:
-    src: "{{ csp_repo | realpath }}/yoga/bin/clip-studio-paint"
+    src: "{{ csp_repo | realpath }}/csp/bin/clip-studio-paint"
     path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint"
     state: link
 

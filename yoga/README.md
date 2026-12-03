@@ -11,7 +11,7 @@ in `docs/yoga-book/`.
 
 | Path | What |
 |---|---|
-| `bin/` | The scripts, linked into `~/.local/bin`: `yoga-posture` (hinge angle and orientation to panel layout, tablet-mode switch), `yoga-touchpad` (virtual touchpad on the bottom screen) and `yoga-touchpad-indicator`, `yoga-osk` and `yoga-osk-lockwatch` (on-screen keyboard, also over the lock screen), `yoga-touch` (hyprgrass plugin control and the rescue command), `yoga-bottom-reserve`, `yoga-palm` (palm rejection), `yoga-launcher` and `yoga-launch`, `yoga-platform-status`, `clip-studio-paint`. `yoga_state.py` is not linked: it is the shared model (dock debounce, derived state, the state file) imported by the Python daemons and run by the shell ones, found next to the script's real path |
+| `bin/` | The scripts, linked into `~/.local/bin`: `yoga-posture` (hinge angle and orientation to panel layout, tablet-mode switch), `yoga-touchpad` (virtual touchpad on the bottom screen) and `yoga-touchpad-indicator`, `yoga-osk` and `yoga-osk-lockwatch` (on-screen keyboard, also over the lock screen), `yoga-touch` (hyprgrass plugin control and the rescue command), `yoga-bottom-reserve`, `yoga-palm` (palm rejection), `yoga-launcher` and `yoga-launch`, `yoga-platform-status`. `yoga_state.py` is not linked: it is the shared model (dock debounce, derived state, the state file) imported by the Python daemons and run by the shell ones, found next to the script's real path |
 | `systemd/` | The user services (the five daemons, plus `yoga-audio-levels`: fixed speaker levels and amp force-load at login), started with the graphical session |
 | `tests/` | `state-sim.py` (the simulator for the dock / on-screen keyboard / posture interactions, safe to run on the live machine) and `yoga-lua-test.lua` (the module against a stub `hl`) |
 | `hypr/` | The Hyprland side: `config.lua` (the tunables), `yoga.lua` (the module), `touch.lua` (gestures, keyboard binds, rescue bind; loaded by the module) |
@@ -161,7 +161,7 @@ first bring-up is kept outside this repo.
 | `touchpad.md` | the virtual touchpad |
 | `touch-ux.md` | hyprgrass gestures, the on-screen keyboard, launcher, lock screen |
 | `login.md`, `secureboot.md`, `platform.md`, `homerow-mods.md` | greeter, Secure Boot signing, audio/suspend/power, keyd |
-| `steam.md`, `clip-studio.md` | games and Clip Studio Paint |
+| `steam.md` | games (Clip Studio Paint is in the dotfiles, `csp/clip-studio.md`) |
 
 Outside the tree: `scripts/lock.sh` builds a hyprlock config with upright screenshot backgrounds for
 the rotated top panel on a Yoga (and is the stock lock everywhere else); `ansible/yoga.yaml` holds

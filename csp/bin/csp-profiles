@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Switch the Clip Studio Paint bottle between saved sessions (docs/yoga-book/clip-studio.md).
+"""Switch the Clip Studio Paint bottle between saved sessions (csp/clip-studio.md).
 
 A session is the three CELSYS folders in the bottle's Roaming appdata: login, licence state,
 preferences and workspace. The one in use lives in the bottle; the others are parked in

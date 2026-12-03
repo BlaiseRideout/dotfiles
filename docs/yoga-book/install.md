@@ -110,7 +110,7 @@ Keep the volume moderate: the tuning is a community file.
 - **Secure Boot** with rEFInd + shim: [secureboot.md](secureboot.md). Do it with Secure Boot **off** first.
 - **Greeter on both panels**: [login.md](login.md) (ansible writes `greeter.toml`).
 - **Home-row mods**: [homerow-mods.md](homerow-mods.md).
-- **Steam / Clip Studio Paint**: [steam.md](steam.md), [clip-studio.md](clip-studio.md).
+- **Steam / Clip Studio Paint**: [steam.md](steam.md), [clip-studio.md](https://github.com/BlaiseRideout/dotfiles/blob/master/csp/clip-studio.md).
 - **Charge limit**: `ansible-playbook setup.yaml -K -e yoga_charge_limit=true`.
 
 ## 9. Verify

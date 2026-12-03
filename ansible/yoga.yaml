@@ -817,7 +817,7 @@
         state: started
         daemon_reload: "{{ yoga_charge_unit is changed }}"
 
-# --- Yoga Book gaming (docs/yoga-book/steam.md, clip-studio.md) -------------------
+# --- Yoga Book gaming (docs/yoga-book/steam.md; CSP is in the dotfiles csp/) -------------------
 # multilib is already on in CachyOS's pacman.conf; Steam and every lib32-* package
 # come from it. cachyos-gaming-meta brings proton-cachyos-slr (Steam compatibility
 # tool), wine-cachyos-opt, umu-launcher, winetricks, protontricks and the 32-bit
@@ -825,7 +825,7 @@
 # is named here because Steam's own dependency is only the virtual lib32-vulkan-driver.
 # gamemode is left out on purpose: CachyOS's `game-performance` wrapper (cachyos-settings)
 # switches power-profiles-daemon to performance for the length of the game instead.
-# xorg-xinput and evtest are for checking pen pressure (clip-studio.md).
+# xorg-xinput and evtest are for checking pen pressure (the dotfiles csp/clip-studio.md).
 # The gaming packages above are left out without [multilib] (so the rest of the Yoga packages still
 # install); this then fails with the reason.
 - name: Check that multilib is enabled (Yoga Book gaming)

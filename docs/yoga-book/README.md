@@ -34,7 +34,7 @@ The long investigation log from the first bring-up (measurements, dead ends) is 
 | Greeter on both panels, login without the keyboard | ansible | [login.md](login.md) |
 | IR face unlock (lock screen, login) | ansible + `howdy add` | [faceunlock.md](faceunlock.md) |
 | Home-row mods on the Bluetooth keyboard | keyd | [homerow-mods.md](homerow-mods.md) |
-| Steam, Clip Studio Paint (Wine) | pacman, Bottles | [steam.md](steam.md), [clip-studio.md](clip-studio.md) |
+| Steam, Clip Studio Paint (Wine) | pacman, Bottles | [steam.md](steam.md), [clip-studio.md](https://github.com/BlaiseRideout/dotfiles/blob/master/csp/clip-studio.md) |
 
 ## Start here
 

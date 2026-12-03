@@ -29,9 +29,6 @@ let
     "yoga-launcher"           # launcher the on-screen keyboard can type into
     "yoga-launch"             # its fuzzel --launch-prefix
     "yoga-platform-status"    # platform health in one screen; docs/yoga-book/platform.md
-  ] ++ lib.optionals cfg.clipStudio.enable [
-    "clip-studio-paint"
-    "csp-profiles"            # menu for switching its saved sessions (accounts, a fresh one)
   ];
 
   # yoga/systemd, linked into ~/.config/systemd/user and wanted by the graphical
@@ -69,16 +66,6 @@ in
         Link noctalia/host.toml as ~/.config/noctalia/host.toml (the Yoga's bar:
         no GPU gauges, battery, brightness, keyboard battery, on-screen keyboard
         button). Turn off where the host file is provided elsewhere.
-      '';
-    };
-
-    clipStudio.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = ''
-        Clip Studio Paint (Bottles, docs/yoga-book/clip-studio.md) in the launcher
-        menu: the entry runs clip-studio-paint, which finds the exe in the
-        CSP-wine11 bottle.
       '';
     };
   };
@@ -125,21 +112,6 @@ in
     # The Yoga's battery gauges, a plugin of its own (the desktop uses zmk-battery)
     xdg.dataFile = lib.optionalAttrs cfg.noctalia.linkHost {
       "noctalia/plugins/yoga-battery".source = link "noctalia/plugins/yoga-battery";
-    } // lib.optionalAttrs cfg.clipStudio.enable {
-      "applications/clip-studio-paint.desktop".text = ''
-        [Desktop Entry]
-        Type=Application
-        Name=Clip Studio Paint
-        GenericName=Digital Painting
-        Comment=Clip Studio Paint, run with Bottles (Wine)
-        Exec=${config.home.homeDirectory}/.local/bin/clip-studio-paint
-        Icon=applications-graphics
-        Terminal=false
-        Categories=Graphics;2DGraphics;RasterGraphics;
-        Keywords=drawing;painting;manga;comic;csp;celsys;
-        StartupNotify=true
-        StartupWMClass=clipstudiopaint.exe
-      '';
     };
   };
 }

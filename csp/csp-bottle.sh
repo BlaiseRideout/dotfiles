@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create a Bottles bottle for Clip Studio Paint (Flatpak Bottles, user install).
-# Recipe from docs/yoga-book/clip-studio.md. Safe to re-run: it skips what exists.
+# Recipe from csp/clip-studio.md. Safe to re-run: it skips what exists.
 #
 #   ./csp-bottle.sh baseline                 # tasks.md starting point: caffe-9.2, DXVK 2.5.2, vkd3d-proton 2.14.1
 #   ./csp-bottle.sh wine11                   # kron4ek Wine 11.20 staging, NTSync, DXVK 2.5.2, vkd3d-proton 2.14.1

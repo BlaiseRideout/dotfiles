@@ -34,7 +34,7 @@ Symptom, cause, fix. Everything here happened during the first bring-up.
 | Hyprland re-parses the config in a loop | `hl.plugin.load()` called from the config | never; load from outside (`yoga-touch`, `hyprpm`) |
 | Touch locked up by a plugin | bad plugin | **SUPER+CTRL+SHIFT+Escape** or `yoga-touch recover` (TTY/SSH); `yoga-touch enable` to retry |
 | Bottom screen dead while docked | virtual touchpad grabbed it | `systemctl --user stop yoga-touchpad` (the kernel drops the grab if it dies) |
-| Pen pressure | works in Krita on both panels | for Wine apps see [clip-studio.md](clip-studio.md) |
+| Pen pressure | works in Krita on both panels | for Wine apps see [clip-studio.md](https://github.com/BlaiseRideout/dotfiles/blob/master/csp/clip-studio.md) |
 | A touchscreen stops answering for a moment, or while the pen is near | `yoga-palm` switched it off (palm or pen rule) | by design; `yoga-palm watch --dry --log` shows why; thresholds in [palm.md](palm.md). Stuck: `yoga-palm reset` |
 | Palm gets through / fingers get ignored | thresholds | [palm.md](palm.md), tuning |
 
