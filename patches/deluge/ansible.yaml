@@ -1,0 +1,61 @@
+# Deluge GTK patches (patches/deluge/*.patch): install deluge-patches and its pacman hook,
+# which re-applies them after every deluge-gtk install or upgrade, then run it.
+# Imported last in ansible/setup.yaml (pacman only), after every pacman call of the play.
+# pacman ignores a PostTransaction hook's exit status, and the pacman module hides its
+# output, so this run is what fails the play when a patch no longer applies.
+
+- name: Install the Deluge patches, deluge-patches and its pacman hook
+  become: true
+  block:
+    - name: Make sure the patch and hook folders exist
+      ansible.builtin.file: { path: "{{ item }}", state: directory, mode: "0755" }
+      loop: [ /usr/local/share/deluge-patches, /etc/pacman.d/hooks ]
+
+    - name: Copy the patches
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: /usr/local/share/deluge-patches/
+        mode: "0644"
+      with_fileglob: "{{ playbook_dir }}/../patches/deluge/*.patch"
+
+    # A patch deleted from the repo (fixed upstream) is reverted by deluge-patches once
+    # it is gone from here
+    - name: Find patches no longer in the repo
+      ansible.builtin.find:
+        paths: /usr/local/share/deluge-patches
+        patterns: "*.patch"
+      register: deluge_patches_installed
+
+    - name: Remove them
+      ansible.builtin.file: { path: "{{ item.path }}", state: absent }
+      loop: "{{ deluge_patches_installed.files }}"
+      loop_control: { label: "{{ item.path | basename }}" }
+      when: >-
+        (item.path | basename) not in
+        (query('ansible.builtin.fileglob', playbook_dir ~ '/../patches/deluge/*.patch') | map('basename') | list)
+
+    - name: Install deluge-patches
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../patches/deluge/deluge-patches"
+        dest: /usr/local/sbin/deluge-patches
+        mode: "0755"
+
+    - name: Install the hook
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../patches/deluge/deluge-patches.hook"
+        dest: /etc/pacman.d/hooks/deluge-patches.hook
+        mode: "0644"
+
+# Does nothing when deluge-gtk is not installed. A failure is reported by the next task,
+# which shows deluge-patches' error banner line by line instead of inside a JSON blob.
+- name: Apply the Deluge patches
+  become: true
+  ansible.builtin.command: /usr/local/sbin/deluge-patches
+  register: deluge_patches
+  changed_when: "'APPLIED' in deluge_patches.stdout or 'REVERTED' in deluge_patches.stdout"
+  failed_when: false
+
+- name: Fail if a Deluge patch did not apply
+  when: deluge_patches.rc != 0
+  ansible.builtin.fail:
+    msg: "{{ deluge_patches.stdout_lines + deluge_patches.stderr_lines | select | list }}"

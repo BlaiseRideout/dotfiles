@@ -22,6 +22,7 @@
 #   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's and the Yoga's)
 #   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
 #   nix         Nix, flakes and the Home Manager switch
+#   deluge      the Deluge GTK patches and their pacman hook (patches/deluge; pacman only, also under packages)
 # Per-task timings print at the
 # end of every run (ansible.cfg, profile_tasks).
 #
@@ -1296,3 +1297,11 @@
             dest: "{{ ansible_facts['env']['HOME'] }}/.local/bin/waybar"
             state: link
 
+    # --- Deluge GTK patches (pacman) ----------------------------------------------------
+    # Last, after every pacman call of the play (yoga.yaml's included): pacman ignores the
+    # re-applying hook's failure, so this is what fails the run when a patch no longer
+    # applies. See patches/deluge/ansible.yaml.
+    - name: Patch Deluge GTK
+      ansible.builtin.import_tasks: ../patches/deluge/ansible.yaml
+      when: pkg_mgr == 'pacman'
+      tags: [ packages, deluge ]

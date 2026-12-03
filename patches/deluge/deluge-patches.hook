@@ -1,0 +1,16 @@
+# After deluge-gtk is installed or upgraded, re-apply the dotfiles' Deluge GTK patches
+# (patches/deluge/deluge-patches). Installed to /etc/pacman.d/hooks/ by
+# patches/deluge/ansible.yaml. A PostTransaction hook cannot fail the transaction, so on
+# failure deluge-patches prints an error banner here and sends a critical desktop
+# notification; pacman adds "error: command failed to execute correctly".
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = deluge-gtk
+
+[Action]
+Description = Applying the dotfiles' Deluge GTK patches...
+When = PostTransaction
+Exec = /usr/local/sbin/deluge-patches
+Depends = patch
