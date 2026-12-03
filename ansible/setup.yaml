@@ -785,26 +785,40 @@
               StartupWMClass=com.t3tools.T3Code
               StartupNotify=false
 
-    # Antigravity is installed manually and linked into ~/.local/bin.
-    # TryExec hides the launcher when the executable is absent.
-    - name: Add the Antigravity menu entry
+    # Antigravity is installed manually and linked into ~/.local/bin. Not every
+    # launcher honours TryExec, so the entry only exists where the executable does.
+    - name: Antigravity menu entry
       when: apps | bool
-      ansible.builtin.copy:
-        dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
-        mode: "0644"
-        content: |
-          [Desktop Entry]
-          Type=Application
-          Name=Antigravity
-          Comment=Agentic Desktop Application
-          TryExec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity
-          Exec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity %U
-          Icon=antigravity
-          Terminal=false
-          Categories=Development;IDE;
-          MimeType=x-scheme-handler/antigravity;
-          StartupWMClass=antigravity
-          StartupNotify=false
+      block:
+        - name: Check for the Antigravity executable
+          ansible.builtin.stat:
+            path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity"
+          register: antigravity_bin
+
+        - name: Add the Antigravity menu entry
+          when: antigravity_bin.stat.exists
+          ansible.builtin.copy:
+            dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
+            mode: "0644"
+            content: |
+              [Desktop Entry]
+              Type=Application
+              Name=Antigravity
+              Comment=Agentic Desktop Application
+              TryExec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity
+              Exec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity %U
+              Icon=antigravity
+              Terminal=false
+              Categories=Development;IDE;
+              MimeType=x-scheme-handler/antigravity;
+              StartupWMClass=antigravity
+              StartupNotify=false
+
+        - name: Remove the Antigravity menu entry where it isn't installed
+          when: not antigravity_bin.stat.exists
+          ansible.builtin.file:
+            path: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
+            state: absent
 
     # FSearch's Flatpak exports its launcher to /var/lib/flatpak/exports/bin; this
     # gives it a short name on the PATH (~/.local/bin). Runs as the user, not root.
