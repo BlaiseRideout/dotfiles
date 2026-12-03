@@ -48,11 +48,13 @@
           modules = [ ./home/sway.nix ./home/hyprland.nix ./home/noctalia.nix ./home/hosts/yoga-linux.nix ];
         };
 
-        # Laptop: Sway. Rename to "<user>@<hostname>" so a bare
-        # `home-manager switch --flake ~/.dotfiles` finds it.
+        # A future work laptop (kept from the old one): Hyprland + Noctalia like
+        # the other machines, with Sway as the fallback session. Rename to
+        # "<user>@<hostname>" so a bare `home-manager switch --flake ~/.dotfiles`
+        # finds it.
         laptop = mkHome {
           username = "blaise";
-          modules = [ ./home/sway.nix ];
+          modules = [ ./home/sway.nix ./home/hyprland.nix ./home/noctalia.nix ];
         };
 
         # Openbox + tint2
