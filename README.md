@@ -28,6 +28,7 @@ Layout:
 - `home/hosts/<hostname>.nix`: per machine (`nhuto-Mint.nix` holds the Ubuntu workarounds)
 - `build/`: the self-built Sway 1.11 and Waybar, and the Nix Hyprland session (Mint only)
 - `ansible/setup.yaml`: system setup
+- `csp/`: Clip Studio Paint under Wine (Bottles), `home/csp.nix` and the `csp` role
 
 Linked files point into this checkout, so edits take effect without a rebuild.
 After changing a `.nix` file: `home-manager switch --flake ~/.dotfiles`
@@ -49,5 +50,12 @@ Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting; `.zshrc` stays edita
 - History keeps 100,000 entries shared across shells. Start a command with a space
   to leave it out of saved history.
 
-The llama tools are maintained in [llama-utils](https://github.com/BlaiseRideout/llama-utils).
-After cloning these dotfiles, run `git submodule update --init vendor/llama-utils` to populate the files used by the existing home configuration.
+Two parts live in their own repositories, as submodules:
+
+- `vendor/llama-utils`: the llama tools, [llama-utils](https://github.com/BlaiseRideout/llama-utils).
+- `yoga`: everything specific to the Lenovo Yoga Book 9i (scripts, Hyprland module,
+  Home Manager module, system playbook, write-ups),
+  [Yoga-Book-9i-Hyprland](https://github.com/BlaiseRideout/Yoga-Book-9i-Hyprland).
+
+Clone with `--recursive`, or run `git submodule update --init` after cloning: the
+flake reads submodules (`self.submodules`), so `home-manager switch` needs them checked out.

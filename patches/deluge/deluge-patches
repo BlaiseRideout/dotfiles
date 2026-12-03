@@ -1,0 +1,124 @@
+#!/bin/bash
+# Apply the dotfiles' Deluge GTK patches (patches/deluge/*.patch) to the installed
+# deluge-gtk, so the installed files carry exactly the patches in the share folder.
+#
+# Run by deluge-patches.hook after deluge-gtk is installed or upgraded, and by
+# patches/deluge/ansible.yaml at the end of every ansible run. pacman ignores a
+# PostTransaction hook's exit status, so on failure this prints an error banner (shown
+# in pacman's output) and sends a critical desktop notification; under ansible the
+# non-zero exit fails the play.
+#
+#   deluge-patches        reconcile; prints "APPLIED <patch>" / "REVERTED <patch>" for changes
+#
+# $share/*.patch          the patches wanted (copied there by ansible)
+# $share/applied/*.patch  copies of the patches on the installed files right now, so an
+#                         updated patch can be swapped (old one reverted, new one applied)
+#                         and one deleted from the repo reverted
+#
+# For tests: DELUGE_SITE (site-packages folder holding deluge/), DELUGE_PATCHES_SHARE,
+# DELUGE_PATCHES_NO_NOTIFY=1.
+set -u
+
+share=${DELUGE_PATCHES_SHARE:-/usr/local/share/deluge-patches}
+applied=$share/applied
+
+if [ -n "${DELUGE_SITE:-}" ]; then
+  site=$DELUGE_SITE
+  version=test
+else
+  anchor=$(pacman -Qlq deluge-gtk 2>/dev/null | grep -m1 '/deluge/ui/gtk3/path_chooser\.py$') || {
+    echo "deluge-patches: deluge-gtk is not installed, nothing to patch"
+    exit 0
+  }
+  site=${anchor%/deluge/ui/gtk3/path_chooser.py}
+  version=$(pacman -Q deluge-gtk | cut -d' ' -f2)
+fi
+
+errors=()
+changed=0
+
+# patch quietly against the installed files; extra args e.g. -R, --dry-run. -f: never
+# guess that a patch is reversed (--batch would, and apply it the other way) or ask
+# anything; rejects are discarded (a real run only follows a successful dry run).
+p() { patch -d "$site" -p1 -f --no-backup-if-mismatch --reject-file=- -s "$@" >/dev/null 2>&1; }
+
+fail_loudly() {
+  {
+    echo
+    echo "==> ERROR: deluge-patches: deluge-gtk $version is not patched as the dotfiles want:"
+    printf '      - %s\n' "${errors[@]}"
+    echo "    Deluge's path chooser can freeze it on Wayland while this is unresolved."
+    echo "    A changed deluge-gtk may have fixed or moved what a patch changes: compare the"
+    echo "    patches in ~/.dotfiles/patches/deluge/ with the new sources, then refresh or"
+    echo "    delete them and run ansible again (--tags deluge). To start from stock files:"
+    echo "    sudo pacman -S deluge-gtk"
+    echo
+  } >&2
+  if [ -z "${DELUGE_PATCHES_NO_NOTIFY:-}" ]; then
+    for d in /run/user/*; do
+      uid=${d##*/}; user=$(id -nu "$uid" 2>/dev/null) || continue
+      [ -S "$d/bus" ] || continue
+      runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" \
+        notify-send -u critical -a deluge-patches "Deluge patches failed" \
+        "deluge-gtk $version is not patched as the dotfiles want: ${errors[*]}. Details in the pacman or ansible output." \
+        >/dev/null 2>&1 || true
+    done
+  fi
+  exit 1
+}
+
+mkdir -p "$applied" || { errors+=("cannot create $applied"); fail_loudly; }
+
+# 1. Forget recorded patches no longer on the files (a reinstall or upgrade put stock
+#    files back); revert recorded ones that are no longer wanted or have changed.
+for rec in "$applied"/*.patch; do
+  [ -e "$rec" ] || continue
+  name=${rec##*/}
+  if ! p -R --dry-run < "$rec"; then
+    if p --dry-run < "$rec"; then
+      rm -f "$rec"            # the files are stock again
+    else
+      errors+=("$name: recorded as applied, but the files match neither the patched nor the stock version")
+    fi
+    continue
+  fi
+  if [ -e "$share/$name" ] && cmp -s "$rec" "$share/$name"; then
+    continue                  # wanted and on the files
+  fi
+  if p -R < "$rec"; then
+    rm -f "$rec"; changed=1
+    echo "deluge-patches: REVERTED $name (${share}/$name is $([ -e "$share/$name" ] && echo changed || echo gone))"
+  else
+    errors+=("$name: could not revert the version on the files")
+  fi
+done
+
+# 2. Apply what is wanted and not on the files yet.
+wanted=0
+for want in "$share"/*.patch; do
+  [ -e "$want" ] || continue
+  wanted=1
+  name=${want##*/}
+  [ -e "$applied/$name" ] && cmp -s "$want" "$applied/$name" && continue
+  if p -R --dry-run < "$want"; then
+    cp "$want" "$applied/$name"    # applied before, by hand or without a record
+  elif p --dry-run < "$want"; then
+    if p < "$want"; then
+      cp "$want" "$applied/$name"; changed=1
+      echo "deluge-patches: APPLIED $name"
+    else
+      errors+=("$name: failed while applying")
+    fi
+  else
+    errors+=("$name: does not apply to deluge-gtk $version")
+  fi
+done
+[ "$wanted" = 1 ] || echo "deluge-patches: no patches in $share"
+
+# Byte-compile what changed (only stale .pyc files are rewritten).
+if [ "$changed" = 1 ] && [ -z "${DELUGE_SITE:-}" ]; then
+  python3 -m compileall -q "$site/deluge/ui/gtk3" >/dev/null 2>&1 || true
+fi
+
+[ ${#errors[@]} -eq 0 ] || fail_loudly
+echo "deluge-patches: deluge-gtk $version has the dotfiles' patches"

@@ -20,14 +20,14 @@ icon_color = "#ffffff"
 # the window title, the scratchpad buttons, tray and clock
 start = [ "workspaces" ]
 center = [ "active_window" ]
-end = [ "fsearch", "tray", "clock" ]
+end = [ "tray", "clock" ]
 
 # The primary monitor gets every widget: CachyOS's, without the spacers or the
 # stats capsule. Its `match` (the output's connector) comes from the generated
 # primary.toml (see dotfiles.toml), so it follows the primary at runtime.
 [bar.default.monitor.primary]
 start = [ "launcher", "workspaces", "sysmon_2", "sysmon_gpu", "sysmon_cpu_temp", "sysmon_cpu", "sysmon_3", "media_player" ]
-end = [ "fsearch", "tray", "volume", "network", "bluetooth", "caffeine", "notifications", "clock", "session" ]
+end = [ "tray", "volume", "network", "bluetooth", "caffeine", "notifications", "clock", "session" ]
 
 [widget.launcher]
 custom_image = "/usr/share/pixmaps/archlinux-logo.svg"
@@ -67,7 +67,7 @@ capsule = false
 # the same items with Waybar's white SVGs and forwards clicks and menus.
 # Dropbox's ID reduces to "dropbox", which also matches the proxy's original
 # title. Match its stock icon names instead so the proxy keeps verbatim hover text.
-hidden = [ "discord_status_icon", "Antigravity_status_icon", "dropboxstatus-idle", "dropboxstatus-busy", "dropboxstatus-busy2", "dropboxstatus-x", "dropboxstatus-logo", "dropboxstatus-blank", "zoom" ]
+hidden = [ "discord_status_icon", "Antigravity_status_icon", "dropboxstatus-idle", "dropboxstatus-busy", "dropboxstatus-busy2", "dropboxstatus-x", "dropboxstatus-logo", "dropboxstatus-blank", "zoom", "deluge-panel", "tailscale" ]
 
 # CachyOS gives the widgets below their own colour (secondary, or error for
 # session), so the bar's white is repeated on each

@@ -4,3 +4,6 @@
 [submodule "vendor/llama-utils"]
 	path = vendor/llama-utils
 	url = git@github.com:BlaiseRideout/llama-utils.git
+[submodule "yoga"]
+	path = yoga
+	url = git@github.com:BlaiseRideout/Yoga-Book-9i-Hyprland.git

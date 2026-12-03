@@ -1,0 +1,38 @@
+Deluge GTK: paths added to a path chooser's list are lost when the dialog is reopened.
+
+PathChoosersHandler is a singleton that keeps the path lists and chooser settings in
+config_properties, read from the core once, and sets up every new PathChooser from it.
+Adding or removing a path saved the new list to the core but never updated
+config_properties, so a dialog opened again (Move Download Folder, Add Torrents)
+showed the list as it was at startup, and the next change saved that old list plus
+the new path, dropping whatever had been added in between. The same applied to the
+chooser settings (max rows, autocomplete, ...). Not Wayland specific; upstream
+develop as of 2026-12 has the same code.
+
+Fix: update config_properties whenever a value is saved.
+
+Applied by deluge-patches: ansible installs it with a pacman hook that re-applies the
+patches after every deluge-gtk install or upgrade (patches/deluge/ansible.yaml,
+`ansible-playbook setup.yaml --tags deluge`). Delete this file once deluge-gtk ships
+the fix; the next ansible run reverts it.
+
+--- a/deluge/ui/gtk3/path_chooser.py
++++ b/deluge/ui/gtk3/path_chooser.py
+@@ -83,6 +83,9 @@
+             chooser.set_config(self.config_properties)
+ 
+     def set_value_for_path_choosers(self, value, key):
++        # Path choosers created later (e.g. when a dialog is opened again) are
++        # set up from config_properties, so it must follow every change.
++        self.config_properties[key] = value
+         for chooser in self.path_choosers:
+             chooser.config_key_funcs[key][1](value)
+ 
+@@ -104,6 +107,7 @@
+             reactor.callLater(1, update, value)
+ 
+     def on_list_values_changed(self, values, key, caller):
++        self.config_properties[key] = values
+         # Save to core
+         config = {key: values}
+         client.core.set_config(config)

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Start Clip Studio Paint from its Bottles bottle (csp/clip-studio.md).
+# The launcher menu entry runs this. $CSP_BOTTLE picks another bottle than the
+# default CSP-wine11 (e.g. CSP-baseline).
+set -u
+APP=com.usebottles.bottles
+bottle=${CSP_BOTTLE:-CSP-wine11}
+root=$HOME/.var/app/$APP/data/bottles/bottles/$bottle/drive_c
+
+say() { notify-send -a "Clip Studio Paint" "$1" 2>/dev/null || echo "$1" >&2; }
+
+exe=$(find "$root/Program Files" "$root/Program Files (x86)" -iname 'CLIPStudioPaint.exe' 2>/dev/null | head -n1)
+if [ -z "$exe" ]; then
+  say "Not installed in the $bottle bottle yet. Run: ~/.dotfiles/csp/csp-bottle.sh install ~/Downloads/<CSP installer>.exe $bottle"
+  exit 1
+fi
+
+# Pen pressure: wine-staging 11.x closes the XInput device Wine's Wintab listens on, so Wintab
+# gets one pen event and then none. This preload shim stops that (WineHQ bug 59772; source and
+# explanation in csp/xinput-no-close.c). It lives in the Flatpak's data dir so the
+# sandbox can read it, and is rebuilt when the source is newer.
+src=$(dirname "$(readlink -f "$0")")/../xinput-no-close.c
+shim_dir=$HOME/.var/app/$APP/data/csp-shims
+shim=$shim_dir/xinput-no-close.so
+if [ -f "$src" ] && { [ ! -f "$shim" ] || [ "$src" -nt "$shim" ]; }; then
+  mkdir -p "$shim_dir" && gcc -shared -fPIC -O2 -o "$shim" "$src" -ldl 2>/dev/null \
+    || say "Could not build the pen-pressure shim (needs gcc); pen pressure will not work."
+fi
+env_args=()
+[ -f "$shim" ] && env_args=(--env="LD_PRELOAD=$shim")
+if [ "${1:-}" = "--software-gl" ]; then
+  shift
+  env_args+=(--env=__GLX_VENDOR_LIBRARY_NAME=mesa --env=LIBGL_ALWAYS_SOFTWARE=1)
+fi
+
+exec flatpak run "${env_args[@]}" --command=bottles-cli "$APP" run -b "$bottle" -e "$exe" "$@"

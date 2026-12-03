@@ -11,10 +11,23 @@
 #   ansible-playbook setup.yaml -e desktop=openbox     # Openbox + tint2 machine
 #   ansible-playbook setup.yaml -e apps=false          # skip the desktop apps (already the default on uhnet)
 #   ansible-playbook setup.yaml -e hyprland=true       # ...plus Hyprland (default on nhuto, nhuto-Mint, yoga-linux)
-#   (on yoga-linux the Yoga Book 9i extras are in yoga.yaml, which this playbook includes)
+#   (on yoga-linux the Yoga Book 9i extras are in yoga/ansible/yoga.yaml, which this playbook includes)
 #   ansible-playbook setup.yaml -e build_sway=true     # apt: self-built Sway 1.11 + Waybar (default on nhuto-Mint; Waybar is built on pacman too)
 #   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto, nhuto-Mint)
 #   ansible-playbook setup.yaml -e t3code_update=true  # update the T3 Code AppImage (installed once, with the desktop apps)
+#
+# Tags, to run or skip a section (--tags yoga, --skip-tags gaming,sway-build):
+#   packages    the system package installs/upgrade (and the Yoga's, which are one pacman call)
+#   yoga        everything in yoga/ansible/yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
+#   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's and the Yoga's)
+#   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
+#   nix         Nix, flakes and the Home Manager switch
+#   deluge      the Deluge GTK patches and their pacman hook (patches/deluge; pacman only, also under packages)
+# Per-task timings print at the
+# end of every run (ansible.cfg, profile_tasks).
+#
+#   ansible-playbook setup.yaml -e hm_fast=true        # skip the Home Manager switch (the slowest task) when
+#                                                      # the dotfiles checkout is unchanged since the last one
 #
 # It asks for the sudo password once. Safe to re-run; on pacman each run also
 # upgrades the system (installing after a bare `pacman -Sy` risks a partial
@@ -24,6 +37,7 @@
 # -e hm_config=<name> (e.g. laptop). See flake.nix.
 
 - hosts: computers
+  gather_subset: min   # all that is used: hostname, pkg_mgr, user_id, env, architecture
   vars:
     desktop: sway          # sway | openbox
     # Hyprland next to Sway. apt: from Nix, with build/hyprland/system-setup.sh
@@ -56,6 +70,10 @@
     bibata_version: v2.0.7
     bibata_url: "https://github.com/ful1e5/Bibata_Cursor/releases/download/{{ bibata_version }}/Bibata-Modern-Ice.tar.xz"
     hm_config: "{{ ansible_facts['user_id'] }}@{{ ansible_facts['hostname'] }}"
+    # true: skip the Home Manager switch (a Nix evaluation, the slowest task) when HEAD, the
+    # tracked-file diff and hm_config match the last successful switch run with this. Off by
+    # default, because a re-run then also repairs links and files changed outside the repo.
+    hm_fast: false
     dotfiles: "{{ ansible_facts['env']['HOME'] }}/.dotfiles"
     dotfiles_repo: https://github.com/BlaiseRideout/dotfiles.git
     nix: /nix/var/nix/profiles/default/bin/nix
@@ -117,6 +135,7 @@
       pacman:
         - git
         - curl
+        - rebuild-detector  # checkrebuild: AUR packages a repo upgrade broke
         - openssh           # shared ssh-agent.service
         - xz
         - base-devel
@@ -297,6 +316,11 @@
     app_aur:
       - dropbox
       - visual-studio-code-bin
+    # AUR packages that repackage a vendor's prebuilt binaries: checkrebuild always
+    # flags them (they bundle their own libraries), and a rebuild changes nothing
+    aur_prebuilt:
+      - dropbox
+      - zoom
     app_flatpaks:
       - io.github.cboxdoerfer.FSearch
       - org.openrgb.OpenRGB
@@ -364,10 +388,12 @@
          + (hyprland_packages if hyprland | bool and pkg_mgr == 'pacman' else [])
          + (noctalia_packages if noctalia | bool else [])
          + (build_packages if build_sway | bool and pkg_mgr == 'apt' else [])
-         + (waybar_build_packages if build_waybar | bool and pkg_mgr == 'pacman' else []) }}
+         + (waybar_build_packages if build_waybar | bool and pkg_mgr == 'pacman' else [])
+         + (app_packages.pacman if apps | bool and pkg_mgr == 'pacman' else []) }}
 
   tasks:
     - name: Check the variables
+      tags: [ always ]
       ansible.builtin.assert:
         that:
           - desktop in ['sway', 'openbox']
@@ -383,30 +409,95 @@
     # --- System (root) ---------------------------------------------------------
 
     - name: Install packages (apt)
+      tags: [ packages ]
       when: pkg_mgr == 'apt'
       become: true
       ansible.builtin.apt:
         update_cache: true
+        cache_valid_time: 3600   # one apt update an hour, not one per run
         name: "{{ packages }}"
 
     - name: Upgrade the system (pacman)
+      tags: [ packages ]
       when: pkg_mgr == 'pacman'
       become: true
       community.general.pacman:
         update_cache: true
         upgrade: true
 
+    # No update_cache: the upgrade above just synced the databases. The desktop apps'
+    # repo packages (app_packages.pacman) are in this list too, one pacman call for all.
     - name: Install packages (pacman)
+      tags: [ packages ]
       when: pkg_mgr == 'pacman'
       become: true
       community.general.pacman:
-        update_cache: true
         name: "{{ packages }}"
+
+    # A repo upgrade can break AUR packages built against the libraries it replaced
+    # (OpenCV 5.0 -> 5.1 broke howdy-next, so face unlock stopped working).
+    # checkrebuild lists those; paru -Qua lists AUR packages with a newer version.
+    # Both are rebuilt here, in the run that did the upgrade. Missing AUR packages
+    # are installed further down, with what needs them.
+    - name: Rebuild and update AUR packages (pacman)
+      tags: [ packages ]
+      when: pkg_mgr == 'pacman'
+      block:
+        - name: Find AUR packages the upgrade broke or that have updates
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              command -v paru >/dev/null || exit 0
+              {
+                checkrebuild 2>/dev/null | awk '$1 == "foreign" { print $2 }' \
+                  | grep -Fvx -f <(printf '%s\n' {{ aur_prebuilt | join(' ') }}) || true
+                paru -Qua 2>/dev/null | cut -d' ' -f1 || true
+              } | sort -u
+          register: aur_rebuild
+          changed_when: false
+
+        - name: Build them again
+          when: aur_rebuild.stdout_lines | length > 0
+          block:
+            # paru builds as the user and runs pacman through sudo, which can't ask
+            # for the password here: let it run pacman without one, just for this
+            - name: Let paru run pacman without a password
+              become: true
+              ansible.builtin.copy:
+                dest: /etc/sudoers.d/ansible-paru
+                content: "{{ ansible_facts['user_id'] }} ALL=(root) NOPASSWD: /usr/bin/pacman\n"
+                mode: "0440"
+                validate: visudo -cf %s
+
+            - name: Rebuild {{ aur_rebuild.stdout_lines | join(', ') }}
+              ansible.builtin.command: paru -S --rebuild --noconfirm --skipreview {{ aur_rebuild.stdout_lines | join(' ') }}
+
+          always:
+            - name: Take paru's pacman permission back
+              become: true
+              ansible.builtin.file:
+                path: /etc/sudoers.d/ansible-paru
+                state: absent
+
+        # Anything still listed needs a look by hand: a repo package (a partial
+        # upgrade), or an AUR package whose rebuild didn't fix it (if it's a
+        # prebuilt binary, add it to aur_prebuilt)
+        - name: Check nothing else needs a rebuild
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              checkrebuild 2>/dev/null | awk '{ print $2 }' \
+                | grep -Fvx -f <(printf '%s\n' {{ aur_prebuilt | join(' ') }}) || true
+          register: still_broken
+          changed_when: false
+          failed_when: still_broken.stdout | length > 0
+          ignore_errors: true
 
     # CachyOS installs Vim by default; vi and vim open Neovim instead. The links
     # are in /usr/local/bin, ahead of /usr/bin, so they still win if a package
     # brings Vim back.
     - name: Remove Vim (pacman)
+      tags: [ packages ]
       when: pkg_mgr == 'pacman'
       become: true
       community.general.pacman:
@@ -427,6 +518,8 @@
     # pacman: the package is in base_packages. apt: Tailscale's own script adds
     # their apt repository (it knows Mint's Ubuntu base) and installs the package.
     # Logging in is interactive: `sudo tailscale up` once per machine.
+    # The operator setting (below) lets the user run `tailscale up/down/set` and the
+    # systray without sudo.
 
     - name: Install Tailscale (apt)
       when: pkg_mgr == 'apt'
@@ -442,6 +535,29 @@
         name: tailscaled.service
         enabled: true
         state: started
+
+    - name: Read Tailscale's current operator
+      ansible.builtin.command: tailscale debug prefs
+      become: true
+      register: ts_prefs
+      changed_when: false
+      failed_when: false
+
+    - name: Make the user the Tailscale operator (no sudo for tailscale, systray)
+      when: "('\"OperatorUser\": \"' ~ ansible_facts['user_id'] ~ '\"') not in ts_prefs.stdout"
+      become: true
+      ansible.builtin.command: "tailscale set --operator={{ ansible_facts['user_id'] }}"
+
+    # The tailnet overrides local DNS, which a captive portal blocks until you log
+    # in. This hook turns Tailscale DNS off while NetworkManager sees a portal.
+    - name: Pause Tailscale DNS behind captive portals
+      become: true
+      ansible.builtin.copy:
+        src: ../etc/NetworkManager/dispatcher.d/90-tailscale-captive-portal
+        dest: /etc/NetworkManager/dispatcher.d/90-tailscale-captive-portal
+        owner: root
+        group: root
+        mode: "0755"
 
     # --- Pi installation (pi.dev) ----------------------------------------------------
     # Note: The install.sh script opens an interactive installer when run with no
@@ -495,6 +611,7 @@
             state: absent
 
         - name: Add the Spotify repository
+          register: spotify_repo
           ansible.builtin.deb822_repository:
             name: spotify
             uris: https://repository.spotify.com
@@ -505,6 +622,7 @@
         - name: Install apps from apt
           ansible.builtin.apt:
             update_cache: true
+            cache_valid_time: "{{ 0 if spotify_repo is changed else 3600 }}"   # the new repo needs an update
             name: "{{ app_packages.apt }}"
 
         - name: Check installed packages
@@ -531,21 +649,15 @@
     - name: Install desktop apps (pacman)
       when: apps | bool and pkg_mgr == 'pacman'
       block:
-        - name: Install apps from the repos
-          become: true
-          community.general.pacman:
-            name: "{{ app_packages.pacman }}"
+        # The repo packages (app_packages.pacman, paru included) are installed with
+        # the others in "Install packages (pacman)".
 
-        # Only touch paru when an app is missing or has a newer AUR version (paru -Qua
-        # just asks the AUR; it builds nothing), like Waybar's build stamp
+        # Only touch paru when an app is missing (updates and rebuilds were done
+        # after the system upgrade), like Waybar's build stamp
         - name: Check which AUR apps need building
           ansible.builtin.shell:
             executable: /bin/bash
-            cmd: |
-              {
-                pacman -T {{ app_aur | join(' ') }} || true   # missing
-                paru -Qua 2>/dev/null | cut -d' ' -f1 | grep -Fx -f <(printf '%s\n' {{ app_aur | join(' ') }}) || true   # outdated
-              } | sort -u
+            cmd: pacman -T {{ app_aur | join(' ') }} || true
           register: aur_todo
           changed_when: false
 
@@ -651,12 +763,6 @@
             return_content: true
           register: t3code_latest
 
-        - name: Make sure ~/.local/bin exists
-          ansible.builtin.file:
-            path: "{{ ansible_facts['env']['HOME'] }}/.local/bin"
-            state: directory
-            mode: "0755"
-
         - name: Download the T3 Code AppImage
           when: t3code_latest is not skipped
           ansible.builtin.get_url:
@@ -682,38 +788,46 @@
               StartupWMClass=com.t3tools.T3Code
               StartupNotify=false
 
-    # Antigravity is installed manually and linked into ~/.local/bin.
-    # TryExec hides the launcher when the executable is absent.
-    - name: Add the Antigravity menu entry
+    # Antigravity is installed manually and linked into ~/.local/bin. Not every
+    # launcher honours TryExec, so the entry only exists where the executable does.
+    - name: Antigravity menu entry
       when: apps | bool
-      ansible.builtin.copy:
-        dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
-        mode: "0644"
-        content: |
-          [Desktop Entry]
-          Type=Application
-          Name=Antigravity
-          Comment=Agentic Desktop Application
-          TryExec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity
-          Exec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity %U
-          Icon=antigravity
-          Terminal=false
-          Categories=Development;IDE;
-          MimeType=x-scheme-handler/antigravity;
-          StartupWMClass=antigravity
-          StartupNotify=false
+      block:
+        - name: Check for the Antigravity executable
+          ansible.builtin.stat:
+            path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity"
+          register: antigravity_bin
+
+        - name: Add the Antigravity menu entry
+          when: antigravity_bin.stat.exists
+          ansible.builtin.copy:
+            dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
+            mode: "0644"
+            content: |
+              [Desktop Entry]
+              Type=Application
+              Name=Antigravity
+              Comment=Agentic Desktop Application
+              TryExec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity
+              Exec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity %U
+              Icon=antigravity
+              Terminal=false
+              Categories=Development;IDE;
+              MimeType=x-scheme-handler/antigravity;
+              StartupWMClass=antigravity
+              StartupNotify=false
+
+        - name: Remove the Antigravity menu entry where it isn't installed
+          when: not antigravity_bin.stat.exists
+          ansible.builtin.file:
+            path: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
+            state: absent
 
     # FSearch's Flatpak exports its launcher to /var/lib/flatpak/exports/bin; this
     # gives it a short name on the PATH (~/.local/bin). Runs as the user, not root.
     - name: Link fsearch into ~/.local/bin
       when: apps | bool
       block:
-        - name: Make sure ~/.local/bin exists
-          ansible.builtin.file:
-            path: "{{ ansible_facts['env']['HOME'] }}/.local/bin"
-            state: directory
-            mode: "0755"
-
         - name: Link fsearch to the FSearch Flatpak launcher
           ansible.builtin.file:
             src: /var/lib/flatpak/exports/bin/io.github.cboxdoerfer.FSearch
@@ -727,6 +841,7 @@
         shell: /usr/bin/zsh
 
     - name: Install Nix (multi-user)
+      tags: [ nix ]
       become: true
       ansible.builtin.shell: set -o pipefail; curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
       args:
@@ -734,6 +849,7 @@
         creates: "{{ nix }}"
 
     - name: Enable flakes
+      tags: [ nix ]
       become: true
       ansible.builtin.lineinfile:
         path: /etc/nix/nix.conf
@@ -742,6 +858,7 @@
       register: nix_conf
 
     - name: Restart the Nix daemon
+      tags: [ nix ]
       become: true
       ansible.builtin.systemd:
         name: nix-daemon
@@ -836,14 +953,38 @@
         state: directory
         mode: "0755"
 
+    # hm_fast=true only: the fingerprint of what the flake is built from (git HEAD, the
+    # tracked files' uncommitted changes, the config name) and the one recorded after the
+    # last switch run this way.
+    - name: Fingerprint the dotfiles for the Home Manager switch (hm_fast)
+      tags: [ nix ]
+      when: hm_fast | bool
+      ansible.builtin.shell: |
+        { git -C "{{ dotfiles }}" rev-parse HEAD; git -C "{{ dotfiles }}" diff HEAD; echo "{{ hm_config }}"; } | sha256sum | cut -d' ' -f1
+        cat "$HOME/.cache/ansible-hm-fingerprint" 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: hm_fp
+      changed_when: false
+
     # -b bak: existing files in the way are renamed to <name>.bak, not overwritten
     - name: Apply the Home Manager config
+      tags: [ nix ]
+      when: not (hm_fast | bool) or hm_fp.stdout_lines[0] != (hm_fp.stdout_lines[1] | default(''))
       ansible.builtin.command: >-
         {{ nix }} run home-manager -- switch -b bak --flake {{ dotfiles }}#{{ hm_config }}
       environment:
         PATH: "/nix/var/nix/profiles/default/bin:{{ ansible_facts['env']['PATH'] }}"
       register: hm
       changed_when: "'Activating' in hm.stdout"
+
+    - name: Record the dotfiles fingerprint of this Home Manager switch (hm_fast)
+      tags: [ nix ]
+      when: hm_fast | bool and hm is not skipped
+      ansible.builtin.copy:
+        content: "{{ hm_fp.stdout_lines[0] }}\n"
+        dest: "{{ ansible_facts['env']['HOME'] }}/.cache/ansible-hm-fingerprint"
+        mode: "0644"
 
     # Home Manager links/enables the unit; start it on this login too.
     - name: Start the shared SSH agent
@@ -878,12 +1019,22 @@
         scope: user
         state: started
 
+    # Tailscale's tray icon (Home Manager links and enables the unit, home/noctalia.nix; needs the operator set above, and a logged-in tailscale)
+    - name: Enable and start the Tailscale systray
+      when: noctalia | bool
+      ansible.builtin.systemd:
+        name: tailscale-systray.service
+        scope: user
+        daemon_reload: true
+        state: "{{ 'started' if graphical_session.rc == 0 else 'stopped' }}"
+
     # The login screen runs its own compositor, so it doesn't see hyprland.lua; this
     # repeats its monitor layout (same make/model/serial IDs, same positions).
     # greeter.toml is declarative: neither Sync nor the greeter UI rewrites it. Read
     # at greetd start, so it applies at the next boot or `systemctl restart greetd`
     # (which ends the running session; not done here).
     - name: Give the login screen the Hyprland monitor layout
+      tags: [ greeter ]
       when: noctalia | bool and ansible_facts['hostname'] == 'nhuto'
       become: true
       ansible.builtin.copy:
@@ -900,9 +1051,14 @@
           height = 1440
           refresh_rate = "Samsung Electric Company Odyssey G95C HNTY301994:240; AOC 24G15N AP15338Z04043:180"
 
-    # --- Yoga Book 9i (everything in yoga.yaml) ---------------------------------------
+    # --- Yoga Book 9i (everything in yoga/ansible/yoga.yaml) -----------------------------
     - name: Set up the Yoga Book 9i
-      ansible.builtin.include_tasks: yoga.yaml
+      tags: [ always ]   # the include itself always runs; yoga.yaml's sections carry their own tags, and
+                         # `apply` adds yoga to all of them (--skip-tags yoga skips the lot)
+      ansible.builtin.include_tasks:
+        file: ../yoga/ansible/yoga.yaml
+        apply:
+          tags: [ yoga ]
       when: ansible_facts['hostname'] == 'yoga-linux'
 
     - name: Set up Clip Studio Paint under Wine
@@ -996,47 +1152,33 @@
         remote_src: true
         creates: "{{ ansible_facts['env']['HOME'] }}/.local/share/icons/Bibata-Modern-Ice"
 
-    # sway.nix's machines open folders with xdg-open (sway's and Hyprland's $mod+e)
-    - name: Check the default file manager
-      when: desktop == 'sway'
-      ansible.builtin.command: xdg-mime query default inode/directory
-      register: file_manager
-      changed_when: false
-
-    - name: Make Nautilus the default file manager
-      when: desktop == 'sway' and file_manager.stdout != 'org.gnome.Nautilus.desktop'
-      ansible.builtin.command: xdg-mime default org.gnome.Nautilus.desktop inode/directory
-
-    # Video and image defaults. Only the mime types listed above are changed; the
-    # rest keep their defaults. Re-runs change nothing once they're set.
-    - name: Check the default video player
-      when: apps | bool
-      ansible.builtin.command: xdg-mime query default {{ item }}
-      loop: "{{ video_mimes }}"
-      register: video_defaults
-      changed_when: false
-
-    - name: Set the default video player
-      ansible.builtin.command: xdg-mime default {{ video_player }} {{ item.item }}
-      loop: "{{ video_defaults.results }}"
-      loop_control:
-        label: "{{ item.item }}"
-      when:
-        - apps | bool
-        - item.stdout != video_player
-
-    - name: Check the default image viewer
-      ansible.builtin.command: xdg-mime query default {{ item }}
-      loop: "{{ image_mimes }}"
-      register: image_defaults
-      changed_when: false
-
-    - name: Set the default image viewer
-      ansible.builtin.command: xdg-mime default {{ image_viewer }} {{ item.item }}
-      loop: "{{ image_defaults.results }}"
-      loop_control:
-        label: "{{ item.item }}"
-      when: item.stdout != image_viewer
+    # Default apps by MIME type, all checked and set in one shell: xdg-mime is a slow
+    # script, and a task per MIME type cost more in Ansible overhead than the work.
+    # sway.nix's machines open folders with xdg-open (sway's and Hyprland's $mod+e):
+    # Nautilus is the default file manager there. Video and image defaults: only the
+    # MIME types listed above are changed, the rest keep their defaults. Re-runs change
+    # nothing once they're set (the task reports the types it changed).
+    - name: Set the default file manager, video player and image viewer
+      vars:
+        mime_defaults: >-
+          {{ (['inode/directory org.gnome.Nautilus.desktop'] if desktop == 'sway' else [])
+             + (video_mimes | map('regex_replace', '$', ' ' ~ video_player) | list if apps | bool else [])
+             + (image_mimes | map('regex_replace', '$', ' ' ~ image_viewer) | list) }}
+      environment:
+        MIME_DEFAULTS: "{{ mime_defaults | join('\n') }}"
+      ansible.builtin.shell: |
+        set -eu
+        while read -r mime app; do
+          [ -n "$mime" ] || continue
+          if [ "$(xdg-mime query default "$mime")" != "$app" ]; then
+            xdg-mime default "$app" "$mime"
+            echo "set $mime"
+          fi
+        done <<< "$MIME_DEFAULTS"
+      args:
+        executable: /bin/bash
+      register: mime_set
+      changed_when: "'set ' in mime_set.stdout"
 
     - name: Install sway_auto_floating (floating rules)
       ansible.builtin.command: pipx install git+https://github.com/artemave/sway_auto_floating
@@ -1047,6 +1189,7 @@
     # --- Self-built Sway 1.11 (apt, build_sway=true) -------------------------------
 
     - name: Build Sway 1.11
+      tags: [ sway-build ]
       when: build_sway | bool
       block:
         - name: Fetch Sway sources
@@ -1093,6 +1236,7 @@
     # launch.sh prefers it over the system one
 
     - name: Build Waybar
+      tags: [ sway-build, waybar ]
       when: build_waybar | bool
       block:
         # force: build.sh patches a source file, which git would otherwise refuse to overwrite
@@ -1155,3 +1299,11 @@
             dest: "{{ ansible_facts['env']['HOME'] }}/.local/bin/waybar"
             state: link
 
+    # --- Deluge GTK patches (pacman) ----------------------------------------------------
+    # Last, after every pacman call of the play (yoga.yaml's included): pacman ignores the
+    # re-applying hook's failure, so this is what fails the run when a patch no longer
+    # applies. See patches/deluge/ansible.yaml.
+    - name: Patch Deluge GTK
+      ansible.builtin.import_tasks: ../patches/deluge/ansible.yaml
+      when: pkg_mgr == 'pacman'
+      tags: [ packages, deluge ]

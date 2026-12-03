@@ -1,0 +1,29 @@
+#!/bin/sh
+# Turn Tailscale DNS off while NetworkManager sees a captive portal, and back on
+# once the network is fully online.
+#
+# The tailnet overrides local DNS (AdGuard), and a captive portal blocks those
+# servers until you log in, so Firefox can't resolve its portal check or the
+# login page. NetworkManager's own connectivity check asks the Wi-Fi network's DNS,
+# so it still sees the portal.
+#
+# The marker means only DNS this script turned off gets turned back on, and it
+# lives in /var/lib so a reboot behind a portal doesn't leave DNS off for good.
+
+[ "$2" = connectivity-change ] || exit 0
+
+marker=/var/lib/NetworkManager/tailscale-dns-paused-for-portal
+
+case "$CONNECTIVITY_STATE" in
+    PORTAL|LIMITED)
+        [ -e "$marker" ] && exit 0
+        tailscale debug prefs 2>/dev/null | grep -q '"CorpDNS": true' || exit 0
+        tailscale set --accept-dns=false && touch "$marker" &&
+            logger -t tailscale-captive-portal "$CONNECTIVITY_STATE: Tailscale DNS off"
+        ;;
+    FULL)
+        [ -e "$marker" ] || exit 0
+        tailscale set --accept-dns=true && rm -f "$marker" &&
+            logger -t tailscale-captive-portal "online: Tailscale DNS back on"
+        ;;
+esac

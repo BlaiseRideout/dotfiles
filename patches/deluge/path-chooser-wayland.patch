@@ -1,0 +1,244 @@
+Deluge GTK: make the path chooser's recent-directories popup work on Wayland.
+
+Stock Deluge (2.2.0, and upstream develop as of 2026-11) freezes when the dropdown
+is opened on Wayland: the popup has no parent window, it uses the X11-only
+Gdk.pointer_grab/keyboard_grab, and its focus-out handler re-grabs in an endless
+loop ("already mapped at the time of grabbing"). Upstream report: Deluge #3625.
+
+Fix:
+- grab with Gdk.Seat.grab and show the popup inside that grab, make it transient
+  for the dialog and place it with move_to_rect on Wayland;
+- don't re-grab on focus-out under Wayland or once the popup is closed;
+- a click anywhere outside the popup, including the dialog's own text entry,
+  closes it: the old check compared the click's coordinates with the popup's size,
+  but under the grab clicks on the app's other windows arrive with coordinates
+  relative to the window clicked (and on Wayland GDK may even attribute them to
+  the popup), so in a dialog the popup rarely closed and swallowed every click;
+  for a mouse or touchpad the window under the pointer now decides;
+- if the compositor unmaps the popup, run popdown so the GTK grab is released.
+On X11 only the outside-click fix changes behaviour (the same coordinate mix-up
+applies there).
+
+Applied by deluge-patches: ansible installs it with a pacman hook that re-applies the
+patches after every deluge-gtk install or upgrade (patches/deluge/ansible.yaml,
+`ansible-playbook setup.yaml --tags deluge`). Delete this file once deluge-gtk ships
+the fix; the next ansible run reverts it.
+
+--- a/deluge/ui/gtk3/path_combo_chooser.py
++++ b/deluge/ui/gtk3/path_combo_chooser.py
+@@ -53,6 +53,11 @@
+     return keyval == Gdk.KEY_Return or keyval == Gdk.KEY_KP_Enter
+ 
+ 
++def is_wayland(widget):
++    """True if the widget is shown on a Wayland display."""
++    return type(widget.get_display()).__name__ == 'GdkWaylandDisplay'
++
++
+ def path_without_trailing_path_sep(path):
+     while path.endswith('/') or path.endswith('\\'):
+         if path == '/':
+@@ -527,6 +532,7 @@
+         # Maximum number of rows to display without scrolling
+         self.set_max_popup_rows(max_visible_rows)
+         self.popup_window.realize()
++        self.popup_window.connect('unmap-event', self._on_popup_dismissed)
+         self.alignment_widget = popup_alignment_widget
+         # If set, the height of this widget is the minimum height
+         self.popup_buttonbox = None
+@@ -538,12 +544,24 @@
+             return
+         self.set_window_position_and_size()
+ 
++    def _on_popup_dismissed(self, window, event):
++        """The popup was unmapped, possibly by the compositor.
++
++        When a Wayland compositor dismisses a popup, GDK hides it behind GTK's
++        back, which would leave the GTK grab on it in place and the application
++        ignoring all input.
++        """
++        if is_wayland(self.popup_window):
++            self.popdown()
++        return False
++
+     def popdown(self):
+         if not self.is_popped_up():
+             return
+         if not self.path_entry.get_realized():
+             return
+         self.popup_window.grab_remove()
++        self.popup_ungrab_window()
+         self.popup_window.hide()
+ 
+     def is_popped_up(self):
+@@ -561,8 +579,45 @@
+         x, y, width, height = self.get_position()
+         self.popup_window.set_size_request(width, height)
+         self.popup_window.resize(width, height)
++        self.place_popup_window(x, y)
++        # When not yet visible, the popup is shown by popup_grab_window, as
++        # Wayland requires a popup to be mapped together with its input grab.
++        if self.is_popped_up():
++            self.popup_window.show_all()
++        return True
++
++    def place_popup_window(self, x, y):
++        """Position the popup below (or above) the alignment widget.
++
++        A popup needs a parent window to be shown as a popup on Wayland, where
++        it is positioned relative to that parent and the compositor keeps it
++        on screen. Absolute screen coordinates are meaningless there.
++        """
++        toplevel = self.path_entry.get_toplevel()
++        if isinstance(toplevel, Gtk.Window) and toplevel.get_window():
++            if self.popup_window.get_transient_for() is not toplevel:
++                self.popup_window.set_transient_for(toplevel)
++            if is_wayland(self.popup_window):
++                _z, top_x, top_y = toplevel.get_window().get_origin()
++                _z, ox, oy = self.path_entry.get_window().get_origin()
++                alloc = self.alignment_widget.get_allocation()
++                rect = Gdk.Rectangle()
++                rect.x = ox + alloc.x - top_x
++                rect.y = oy + alloc.y - top_y
++                rect.width = alloc.width
++                rect.height = self.path_entry.get_allocation().height
++                self.popup_window.get_window().move_to_rect(
++                    rect,
++                    Gdk.Gravity.SOUTH_WEST,
++                    Gdk.Gravity.NORTH_WEST,
++                    Gdk.AnchorHints.FLIP_Y
++                    | Gdk.AnchorHints.SLIDE_X
++                    | Gdk.AnchorHints.RESIZE_Y,
++                    0,
++                    0,
++                )
++                return
+         self.popup_window.move(x, y)
+-        self.popup_window.show_all()
+ 
+     def get_position(self):
+         """
+@@ -668,34 +723,41 @@
+         return x, y, width, height
+ 
+     def popup_grab_window(self):
+-        activate_time = 0
+-        if (
+-            Gdk.pointer_grab(
+-                self.popup_window.get_window(),
+-                True,
+-                (
+-                    Gdk.EventMask.BUTTON_PRESS_MASK
+-                    | Gdk.EventMask.BUTTON_RELEASE_MASK
+-                    | Gdk.EventMask.POINTER_MOTION_MASK
+-                ),
+-                None,
+-                None,
+-                activate_time,
+-            )
+-            == 0
+-        ):
+-            if (
+-                Gdk.keyboard_grab(self.popup_window.get_window(), True, activate_time)
+-                == 0
+-            ):
+-                return True
+-            else:
+-                self.popup_window.get_window().get_display().pointer_ungrab(
+-                    activate_time
+-                )
+-                return False
++        """Grab pointer and keyboard input for the popup, showing it if hidden.
++
++        The popup is shown from within the seat grab, as a Wayland popup must
++        be mapped together with its grab.
++        """
++        gdk_window = self.popup_window.get_window()
++        if gdk_window is None:
++            return False
++        if self.is_popped_up() and is_wayland(self.popup_window):
++            # The compositor holds the popup grab until it dismisses the popup,
++            # grabbing a mapped popup again is an error on Wayland.
++            return True
++
++        def prepare(seat, window, *args):
++            self.popup_window.show_all()
++
++        seat = gdk_window.get_display().get_default_seat()
++        status = seat.grab(
++            gdk_window,
++            Gdk.SeatCapabilities.ALL,
++            True,
++            None,
++            Gtk.get_current_event(),
++            prepare,
++            None,
++        )
++        if status == Gdk.GrabStatus.SUCCESS:
++            return True
+         return False
+ 
++    def popup_ungrab_window(self):
++        gdk_window = self.popup_window.get_window()
++        if gdk_window is not None:
++            gdk_window.get_display().get_default_seat().ungrab()
++
+     def set_entry_value(self, path, popdown=False):
+         """
+ 
+@@ -722,8 +784,33 @@
+     # Callbacks
+     #################
+ 
++    def event_is_on_popup(self, event):
++        """Whether a button press happened on the popup window.
++
++        While the popup has the grab, clicks on the app's other windows come to
++        the popup too, with coordinates relative to the window that was clicked.
++        On Wayland GDK may even report them as being on the popup window, so for
++        a pointer ask which window it is over.
++        """
++        window = event.window
++        device = event.get_device()
++        if device is not None and device.get_source() in (
++            Gdk.InputSource.MOUSE,
++            Gdk.InputSource.TOUCHPAD,
++        ):
++            under_pointer = device.get_window_at_position()[0]
++            if under_pointer is not None:
++                window = under_pointer
++        return (
++            window is not None
++            and window.get_effective_toplevel() == self.popup_window.get_window()
++        )
++
+     def on_popup_window_button_press_event(self, window, event):
+         # If we're clicking outside of the window close the popup
++        if not self.event_is_on_popup(event):
++            self.popdown()
++            return
+         allocation = self.popup_window.get_allocation()
+ 
+         if (event.x < allocation.x or event.x > allocation.width) or (
+@@ -815,6 +902,10 @@
+         Popup sometimes loses the focus to the text entry, e.g. when right click
+         shows a popup menu on a row. This regains the focus.
+         """
++        # Wayland keeps the popup grab until the compositor dismisses the popup,
++        # and the focus-out that follows popdown must not show the popup again.
++        if is_wayland(self.popup_window) or not self.is_popped_up():
++            return False
+         self.popup_grab_window()
+         return True
+ 
+@@ -953,6 +1044,10 @@
+         Popup sometimes loses the focus to the text entry, e.g. when right click
+         shows a popup menu on a row. This regains the focus.
+         """
++        # Wayland keeps the popup grab until the compositor dismisses the popup,
++        # and the focus-out that follows popdown must not show the popup again.
++        if is_wayland(self.popup_window) or not self.is_popped_up():
++            return False
+         self.popup_grab_window()
+         return True
+ 
