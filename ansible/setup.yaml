@@ -134,6 +134,7 @@
       pacman:
         - git
         - curl
+        - rebuild-detector  # checkrebuild: AUR packages a repo upgrade broke
         - openssh           # shared ssh-agent.service
         - xz
         - base-devel
@@ -312,6 +313,11 @@
     app_aur:
       - dropbox
       - visual-studio-code-bin
+    # AUR packages that repackage a vendor's prebuilt binaries: checkrebuild always
+    # flags them (they bundle their own libraries), and a rebuild changes nothing
+    aur_prebuilt:
+      - dropbox
+      - zoom
     app_flatpaks:
       - io.github.cboxdoerfer.FSearch
       - org.openrgb.OpenRGB
@@ -424,6 +430,65 @@
       become: true
       community.general.pacman:
         name: "{{ packages }}"
+
+    # A repo upgrade can break AUR packages built against the libraries it replaced
+    # (OpenCV 5.0 -> 5.1 broke howdy-next, so face unlock stopped working).
+    # checkrebuild lists those; paru -Qua lists AUR packages with a newer version.
+    # Both are rebuilt here, in the run that did the upgrade. Missing AUR packages
+    # are installed further down, with what needs them.
+    - name: Rebuild and update AUR packages (pacman)
+      tags: [ packages ]
+      when: pkg_mgr == 'pacman'
+      block:
+        - name: Find AUR packages the upgrade broke or that have updates
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              command -v paru >/dev/null || exit 0
+              {
+                checkrebuild 2>/dev/null | awk '$1 == "foreign" { print $2 }' \
+                  | grep -Fvx -f <(printf '%s\n' {{ aur_prebuilt | join(' ') }}) || true
+                paru -Qua 2>/dev/null | cut -d' ' -f1 || true
+              } | sort -u
+          register: aur_rebuild
+          changed_when: false
+
+        - name: Build them again
+          when: aur_rebuild.stdout_lines | length > 0
+          block:
+            # paru builds as the user and runs pacman through sudo, which can't ask
+            # for the password here: let it run pacman without one, just for this
+            - name: Let paru run pacman without a password
+              become: true
+              ansible.builtin.copy:
+                dest: /etc/sudoers.d/ansible-paru
+                content: "{{ ansible_facts['user_id'] }} ALL=(root) NOPASSWD: /usr/bin/pacman\n"
+                mode: "0440"
+                validate: visudo -cf %s
+
+            - name: Rebuild {{ aur_rebuild.stdout_lines | join(', ') }}
+              ansible.builtin.command: paru -S --rebuild --noconfirm --skipreview {{ aur_rebuild.stdout_lines | join(' ') }}
+
+          always:
+            - name: Take paru's pacman permission back
+              become: true
+              ansible.builtin.file:
+                path: /etc/sudoers.d/ansible-paru
+                state: absent
+
+        # Anything still listed needs a look by hand: a repo package (a partial
+        # upgrade), or an AUR package whose rebuild didn't fix it (if it's a
+        # prebuilt binary, add it to aur_prebuilt)
+        - name: Check nothing else needs a rebuild
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              checkrebuild 2>/dev/null | awk '{ print $2 }' \
+                | grep -Fvx -f <(printf '%s\n' {{ aur_prebuilt | join(' ') }}) || true
+          register: still_broken
+          changed_when: false
+          failed_when: still_broken.stdout | length > 0
+          ignore_errors: true
 
     # CachyOS installs Vim by default; vi and vim open Neovim instead. The links
     # are in /usr/local/bin, ahead of /usr/bin, so they still win if a package
@@ -573,16 +638,12 @@
         # The repo packages (app_packages.pacman, paru included) are installed with
         # the others in "Install packages (pacman)".
 
-        # Only touch paru when an app is missing or has a newer AUR version (paru -Qua
-        # just asks the AUR; it builds nothing), like Waybar's build stamp
+        # Only touch paru when an app is missing (updates and rebuilds were done
+        # after the system upgrade), like Waybar's build stamp
         - name: Check which AUR apps need building
           ansible.builtin.shell:
             executable: /bin/bash
-            cmd: |
-              {
-                pacman -T {{ app_aur | join(' ') }} || true   # missing
-                paru -Qua 2>/dev/null | cut -d' ' -f1 | grep -Fx -f <(printf '%s\n' {{ app_aur | join(' ') }}) || true   # outdated
-              } | sort -u
+            cmd: pacman -T {{ app_aur | join(' ') }} || true
           register: aur_todo
           changed_when: false
 
