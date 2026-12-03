@@ -27,7 +27,7 @@ for f in yoga/bin/*; do
         *bash*|'#!/bin/sh'*) bashfiles+=("$f") ;;
     esac
 done
-bashfiles+=(yoga/wvkbd/build.sh yoga/secureboot/*.sh yoga/secureboot/yoga-sign-kernels)
+bashfiles+=(yoga/wvkbd/build.sh yoga/hyprgrass/build.sh yoga/secureboot/*.sh yoga/secureboot/yoga-sign-kernels)
 
 syntax_py() { for f in "${pyfiles[@]}"; do python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" || return 1; done; }
 syntax_sh() { for f in "${bashfiles[@]}"; do bash -n "$f" || { echo "$f"; return 1; }; done; }

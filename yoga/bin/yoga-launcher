@@ -5,10 +5,11 @@
 #   yoga-launcher [apps|clipboard|windows|winlist]     (default apps)
 #
 # Noctalia's panels hold a hyprland-focus-grab: any touch outside the panel (a tap on the
-# on-screen keyboard on the other screen, say) clears the grab and the panel closes, so
-# nothing can be typed with the virtual keyboard. fuzzel has no grab (it just takes
-# keyboard focus), so while the on-screen keyboard is showing these are fuzzel; otherwise
-# they are Noctalia's panels. The same key/button again closes whichever is open. Used by
+# on-screen keyboard on the other screen, say) clears the grab and the panel closes. The patched
+# hyprgrass (yoga/hyprgrass/yoga.patch) lets the keyboard's surface into the grab, so with it
+# loaded these are always Noctalia's panels. While the on-screen keyboard is showing and the
+# patched plugin is NOT loaded (plugins off, hyprpm's build), they are fuzzel instead (no grab, it
+# just takes keyboard focus). The same key/button again closes whichever is open. Used by
 # the shortcuts (hyprland.lua via yoga.launcher_cmd, set by yoga/hypr/touch.lua), the four-finger swipe and the bar's
 # launcher button (yoga/noctalia/host.toml).
 #   apps       fuzzel's application list      | Noctalia's launcher panel
@@ -19,7 +20,14 @@
 bin=$(dirname "$(readlink -f "$0")")
 mode=${1:-apps}
 if pgrep -x fuzzel >/dev/null; then pkill -x fuzzel; exit 0; fi
-if "$bin/yoga-osk" status >/dev/null 2>&1 || [ "${YOGA_LAUNCHER:-}" = fuzzel ]; then
+# the patched hyprgrass is loaded: listed by Hyprland, and its file mapped (an unloaded copy stays mapped)
+patched_loaded() {
+  local pid
+  hyprctl plugin list 2>/dev/null | grep -q '^Plugin hyprgrass ' || return 1
+  pid=$(head -1 "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock" 2>/dev/null)
+  [ -n "$pid" ] && grep -q "$HOME/.local/lib/yoga/libhyprgrass\.so" "/proc/$pid/maps" 2>/dev/null
+}
+if [ "${YOGA_LAUNCHER:-}" = fuzzel ] || { "$bin/yoga-osk" status >/dev/null 2>&1 && ! patched_loaded; }; then
   case $mode in
     apps) exec fuzzel --launch-prefix="$bin/yoga-launch" ;;
     clipboard)

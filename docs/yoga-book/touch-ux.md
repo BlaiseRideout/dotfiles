@@ -26,7 +26,9 @@ file), then `yoga/wvkbd/build.sh`.
   unloads every plugin, reloads, hides the keyboard, resets the submap, and keeps plugins off until
   `yoga-touch enable`. `yoga-touch disable` keeps them off at every login.
 - Crash-loop guard: `load` writes `~/.local/state/yoga-touch/loading` and removes it 20 s later; if Hyprland dies
-  inside that window the next login refuses to load.
+  inside that window (a `~/.cache/hyprland/hyprlandCrashReport*.txt` newer than the marker) the next login refuses to
+  load and switches plugins off. A leftover marker with no crash report (logout or reboot inside the 20 s) is just
+  removed: on 2026-11-13 that alone switched gestures off for ten days.
 - Keep SSH (`yoga_sshd`) or a USB keyboard as a second way in.
 
 ## After a Hyprland update
@@ -58,6 +60,12 @@ Edges are the edges **as the user sees them after rotation**.
 Edit the table in `touch.lua`; `hyprctl reload` applies it.
 
 Things that bit:
+- **hyprgrass is patched** (`yoga/hyprgrass/yoga.patch`, built by `yoga/hyprgrass/build.sh` into
+  `~/.local/lib/yoga/libhyprgrass.so`, no sudo; `yoga-touch update` rebuilds it, ansible too): a touch sequence that
+  starts on the on-screen keyboard is never a gesture, so two held modifiers plus a key (three fingers) work and keyboard
+  taps skip `hold_touches`. `yoga-touch load` uses it when built for the running Hyprland, else hyprpm's.
+  **Never swap hyprgrass builds in a running Hyprland:** an unloaded copy stays mapped and the new one's init crashed
+  Hyprland (2026-11-12). Switch builds by logging out and in.
 - **Gestures bind with no modifier, so they stop while any modifier is held.** A latched Shift on the on-screen
   keyboard (fixed: it clears on hide) or on keyd's virtual keyboard (`sudo keyd reload`) kills them.
 - **Gesture log:** `~/.local/state/yoga-touch/gesture.log` records the 3-finger book swipes (start / end with the summed delta) and the 4-finger swipes, to tell "the gesture never arrived" from "it arrived and did nothing".
@@ -118,9 +126,12 @@ squeekboard was tried and dropped: it always opens on the first output and canno
 
 ## Launcher, clipboard, window switcher
 
-Noctalia's panels hold a focus grab that closes on any touch outside them, so tapping the on-screen keyboard
-closes the launcher before you can type. While the keyboard is up, `yoga-launcher` opens **fuzzel** instead
-(no grab); otherwise Noctalia's panels. `yoga-launch` puts focus back on the monitor you were using before it
+Noctalia's panels hold a focus grab (`hyprland_focus_grab_v1`) that closes on any touch outside them, so tapping
+the on-screen keyboard closed the panel before you could type (the Wi-Fi password box, the launcher). The patched
+hyprgrass adds the keyboard's surface to the active grab when a touch lands on it, so the panel stays open and keeps
+keyboard focus. That needs the patched plugin loaded (`yoga-touch status`); with plugins off or hyprpm's build
+the old behaviour returns. So `yoga-launcher` opens Noctalia's panels, and **fuzzel** (no grab) only while the
+keyboard is up and the patched plugin is not loaded (`YOGA_LAUNCHER=fuzzel` forces fuzzel). `yoga-launch` puts focus back on the monitor you were using before it
 runs the app, so apps open on that screen. SUPER+d, SUPER+v, SUPER+Tab and the swipes use it.
 
 ## Lock screen

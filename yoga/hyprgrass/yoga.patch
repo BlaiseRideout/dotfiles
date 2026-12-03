@@ -1,0 +1,113 @@
+diff --git a/src/GestureManager.cpp b/src/GestureManager.cpp
+index 3a8023f..265a7f4 100644
+--- a/src/GestureManager.cpp
++++ b/src/GestureManager.cpp
+@@ -24,6 +24,7 @@
+ #include <hyprland/src/managers/input/InputManager.hpp>
+ #include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+ #include <hyprland/src/output/Monitor.hpp>
++#include <hyprland/src/desktop/view/LayerSurface.hpp>
+ #include <hyprland/src/plugins/PluginSystem.hpp>
+ #include <hyprland/src/pointer/PointerController.hpp>
+ #include <hyprland/src/protocols/core/Compositor.hpp>
+@@ -548,6 +549,33 @@ void GestureManager::sendCancelEventsToWindows() {
+ }
+ 
+ // @return whether or not to inhibit further actions
++PHLLS GestureManager::touchOnOsk(const PHLMONITOR& monitor, double x, double y) const {
++    const Vector2D at = {monitor->m_position.x + x * monitor->m_size.x, monitor->m_position.y + y * monitor->m_size.y};
++    for (const auto& layer : monitor->m_layerSurfaceLayers) {
++        for (const auto& ref : layer) {
++            const auto ls = ref.lock();
++            if (ls && ls->m_mapped && ls->m_namespace == "wvkbd" && ls->m_geometry.containsPoint(at)) {
++                return ls;
++            }
++        }
++    }
++    return nullptr;
++}
++
++// yoga: a focus grab (Noctalia's panels, the Wi-Fi password box) ends on any touch outside its surfaces,
++// so tapping the on-screen keyboard closed the panel it was typing into. The keyboard never takes
++// keyboard focus, so letting its surface into the grab keeps the panel open and focused.
++static void oskJoinGrab(const PHLLS& osk) {
++    const auto& grab = g_pSeatManager->m_seatGrab;
++    if (!osk || !grab) {
++        return;
++    }
++    const auto surf = osk->resource();
++    if (surf && !grab->accepts(surf)) {
++        grab->add(surf);
++    }
++}
++
+ bool GestureManager::onTouchDown(ITouch::SDownEvent ev) {
+     static auto const SEND_CANCEL = g_config->sendCancel;
+ 
+@@ -565,6 +593,17 @@ bool GestureManager::onTouchDown(ITouch::SDownEvent ev) {
+         return false;
+     }
+ 
++    // yoga: a reused id means that touch's up was lost (the device turned off under it): start over
++    if (this->oskTouch(ev.touchID)) {
++        this->oskTouches.clear();
++    }
++    const auto osk = this->touchOnOsk(monitor, ev.pos.x, ev.pos.y);
++    oskJoinGrab(osk);
++    if (!this->oskTouches.empty() || (this->m_sGestureState.fingers.empty() && !this->isHolding() && osk)) {
++        this->oskTouches.push_back(ev.touchID);
++        return false;
++    }
++
+     this->m_lastTouchedMonitor = monitor;
+ 
+     const auto& monitorPos  = this->m_lastTouchedMonitor->m_position;
+@@ -621,6 +660,11 @@ bool GestureManager::onTouchUp(ITouch::SUpEvent ev) {
+     if (this->holdState == HoldState::REPLAYING) {
+         return false;
+     }
++    if (const auto it = std::find(this->oskTouches.begin(), this->oskTouches.end(), ev.touchID);
++        it != this->oskTouches.end()) {
++        this->oskTouches.erase(it);
++        return false;
++    }
+ 
+     // While touches are held the compositor still points at the surface of an earlier sequence, which
+     // forwardTouchUp checks: only a recognised gesture decides.
+@@ -677,7 +721,7 @@ bool GestureManager::forwardTouchUp(ITouch::SUpEvent ev) {
+ }
+ 
+ bool GestureManager::onTouchMove(ITouch::SMotionEvent ev) {
+-    if (this->holdState == HoldState::REPLAYING) {
++    if (this->holdState == HoldState::REPLAYING || this->oskTouch(ev.touchID)) {
+         return false;
+     }
+ 
+diff --git a/src/GestureManager.hpp b/src/GestureManager.hpp
+index 61a152f..c9e9053 100644
+--- a/src/GestureManager.hpp
++++ b/src/GestureManager.hpp
+@@ -5,6 +5,7 @@
+ 
+ #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
+ #include <hyprutils/memory/SharedPtr.hpp>
++#include <algorithm>
+ 
+ #define private public
+ #include <hyprland/src/config/ConfigValue.hpp>
+@@ -114,6 +115,15 @@ class GestureManager final : public IGestureManager {
+   private:
+     VecSet<CWeakPointer<CWLTouchResource>> touchedResources;
+     PHLMONITOR m_lastTouchedMonitor;
++
++    // yoga: touches of a sequence that began on the on-screen keyboard (layer namespace "wvkbd") go
++    // straight to it, never into gesture recognition: holding modifiers takes several fingers, and no
++    // keyboard tap waits for hold_touches.
++    std::vector<int32_t> oskTouches;
++    PHLLS touchOnOsk(const PHLMONITOR& monitor, double x, double y) const;
++    bool oskTouch(int32_t id) const {
++        return std::find(oskTouches.begin(), oskTouches.end(), id) != oskTouches.end();
++    }
+     SMonitorArea m_monitorArea;
+     wl_event_source* long_press_timer;
+ 

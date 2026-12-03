@@ -243,6 +243,26 @@
 #   hyprpm update && hyprpm add https://github.com/horriblename/hyprgrass \
 #     && hyprpm enable hyprgrass          (and again after every Hyprland upgrade:
 #     yoga-touch update; needs the sudo password, so not done by ansible)
+# The hyprgrass that yoga-touch loads: hyprgrass with yoga/hyprgrass/yoga.patch (touches that start on
+# the on-screen keyboard are never gestures), built as the user into ~/.local/lib/yoga, no sudo. Rebuilt
+# when its stamp (installed Hyprland headers + patch hash) is stale; the next login loads it (a running
+# Hyprland cannot swap hyprgrass builds safely). The hyprpm build below stays as the fallback.
+- name: Build the patched hyprgrass for the installed Hyprland
+  when: yoga_touch | bool
+  # cmd: rather than the free-form string: Ansible's argument splitter rejects the nested '"..."' quotes
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -u
+      dir="{{ playbook_dir }}/../yoga/hyprgrass"
+      so=$HOME/.local/lib/yoga/libhyprgrass.so
+      want="$(grep -o '"[0-9a-f]\{40\}"' /usr/include/hyprland/src/version.h | head -n1 | tr -d '"') $(sha256sum "$dir/yoga.patch" | cut -d' ' -f1)"
+      [ -f "$so" ] && [ "$(cat "$so.stamp" 2>/dev/null)" = "$want" ] && exit 0
+      "$dir/build.sh" >&2 || exit 1
+      echo BUILT
+  register: hyprgrass_patched
+  changed_when: "'BUILT' in hyprgrass_patched.stdout"
+
 # hyprgrass (hyprpm) must be rebuilt for every Hyprland upgrade. hyprpm builds against the
 # RUNNING Hyprland and writes its state through its own `sudo` calls (password). So this runs as
 # the user, with a throwaway `sudo` shim first in PATH that feeds it the become password this play

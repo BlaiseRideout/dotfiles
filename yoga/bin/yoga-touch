@@ -12,7 +12,8 @@
 #                        # yoga-touchpad and yoga-palm again (recover stopped them)
 #   yoga-touch disable   # set the switch (plugins stay unloaded at every login)
 #   yoga-touch load      # autostart: load the plugins (hyprpm reload -n)
-#   yoga-touch update    # after a Hyprland upgrade: hyprpm update, then like enable
+#   yoga-touch update    # after a Hyprland upgrade: rebuild the patched plugin
+#                        # (yoga/hyprgrass/build.sh; else hyprpm update), then like enable
 #   yoga-touch status
 #
 # Two guards keep a broken plugin from locking you out of the session:
@@ -21,17 +22,23 @@
 #     (touch ~/.local/state/yoga-touch/plugins.off) from a TTY if need be.
 #   - the crash-loop guard: `load` writes $STATE/loading and removes it 20 s
 #     later if Hyprland is still up. If Hyprland dies in those 20 s the file is
-#     still there at the next login and `load` refuses (and says so).
+#     still there at the next login and, if a Hyprland crash report is newer than
+#     it, `load` refuses (and says so); a logout or reboot inside the window does not.
 # yoga/hypr/touch.lua only registers gestures when the plugin is loaded and this switch
 # is off, so with the switch set the session is a plain Hyprland.
 #
-# YOGA_HYPRGRASS_SO=/path/libhyprgrass.so loads that file with `hyprctl plugin
-# load` instead of hyprpm (a hand-built plugin, or testing).
+# The plugin loaded: hyprgrass with yoga/hyprgrass/yoga.patch (touches that start on the
+# on-screen keyboard are never gestures), built by yoga/hyprgrass/build.sh into
+# ~/.local/lib/yoga/libhyprgrass.so, when its stamp says it was built for the running
+# Hyprland from the current patch. Otherwise hyprpm's unpatched build (and a notice).
+# YOGA_HYPRGRASS_SO=/path/libhyprgrass.so loads that file instead (testing).
 set -u
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}/yoga-touch
 off=$state/plugins.off loading=$state/loading
 bindir=$(dirname "$(readlink -f "$0")")
+patched_so=$HOME/.local/lib/yoga/libhyprgrass.so
+hg_dir=$(dirname "$bindir")/hyprgrass     # the checkout's yoga/hyprgrass (bin is linked from it)
 rt=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 say() { echo "yoga-touch: $*" >&2; }
@@ -113,16 +120,30 @@ hyprpm_load() {
   return $rc
 }
 
+# the patched build is current: built for the running Hyprland, from the patch in the checkout
+patched_current() {
+  [ -f "$patched_so" ] && [ -f "$patched_so.stamp" ] || return 1
+  local run want
+  run=$(hyprctl version -j 2>/dev/null | grep -o '"commit": *"[0-9a-f]*"' | grep -o '[0-9a-f]\{40\}')
+  want="$run $(sha256sum "$hg_dir/yoga.patch" 2>/dev/null | cut -d' ' -f1)"
+  [ -n "$run" ] && [ "$(cat "$patched_so.stamp")" = "$want" ]
+}
+
 # recover stops these two; bring them back (no-ops when already running or not installed)
 start_helpers() { systemctl --user start yoga-touchpad yoga-palm >/dev/null 2>&1 || true; }
 
 load() {
   local lrc=0
   if [ -e "$off" ]; then say "plugins switched off ($off); 'yoga-touch enable' lifts it"; return 0; fi
+  # The marker alone also survives a logout or reboot within 20 s of a load, and that switched the
+  # plugins off for ten days (2026-11-13, no crash report). Trip only on a crash report written since.
   if [ -e "$loading" ]; then
-    note "plugins not loaded" "Hyprland died within 20 s of the last load; check ~/.cache/hyprland/hyprlandCrashReport*.txt, then 'yoga-touch enable'"
-    : > "$off"; rm -f "$loading"
-    return 0
+    if [ -n "$(find "${XDG_CACHE_HOME:-$HOME/.cache}/hyprland" -maxdepth 1 -name 'hyprlandCrashReport*.txt' -newer "$loading" 2>/dev/null | head -n1)" ]; then
+      note "plugins not loaded" "Hyprland crashed within 20 s of the last load; check ~/.cache/hyprland/hyprlandCrashReport*.txt, then 'yoga-touch enable'"
+      : > "$off"; rm -f "$loading"
+      return 0
+    fi
+    rm -f "$loading"
   fi
   find_instance || { say "no running Hyprland"; return 1; }
   mkdir -p "$state"
@@ -133,9 +154,23 @@ load() {
   date +%s > "$loading"
   ( sleep 20; hyprctl version >/dev/null 2>&1 && rm -f "$loading" ) >/dev/null 2>&1 &
   disown
+  # a hyprgrass from earlier in this session (unloaded by recover) is still mapped: loading a
+  # different file next to it crashed Hyprland (see update); only that same file may come back
+  local mapped want=""
+  mapped=$(grep -o '/[^ ]*hyprgrass[^ ]*\.so$' "/proc/$(hypr_pid)/maps" 2>/dev/null | sort -u | head -n1)
+  if [ -n "${YOGA_HYPRGRASS_SO:-}" ]; then want=$YOGA_HYPRGRASS_SO
+  elif patched_current; then want=$patched_so; fi
+  if [ -n "$mapped" ] && [ "$mapped" != "${want:-$mapped}" ] || { [ -n "$mapped" ] && [ -z "$want" ] && [ "${mapped#/var/cache/hyprpm/}" = "$mapped" ]; }; then
+    rm -f "$loading"
+    note "touch plugin not loaded" "another hyprgrass build is still in this session; log out and in"
+    return 1
+  fi
   if [ -n "${YOGA_HYPRGRASS_SO:-}" ]; then
     hyprctl plugin load "$YOGA_HYPRGRASS_SO"; lrc=$?
+  elif patched_current; then
+    hyprctl plugin load "$patched_so"; lrc=$?
   elif command -v hyprpm >/dev/null; then
+    [ -x "$hg_dir/build.sh" ] && note "touch plugin unpatched" "holding modifiers on the on-screen keyboard can be cut off by gestures; run 'yoga-touch update' in a terminal"
     hyprpm_load; lrc=$?
   else
     rm -f "$loading"
@@ -179,10 +214,22 @@ case "${1:-status}" in
   enable)  rm -f "$off" "$loading"; load; rc=$?; start_helpers; exit $rc ;;
   load)    load ;;
   update)
-    command -v hyprpm >/dev/null || { say "hyprpm is not installed"; exit 1; }
-    hyprpm update || exit 1
-    hyprpm list 2>&1 | grep -q hyprgrass || yes | hyprpm add https://github.com/horriblename/hyprgrass || exit 1
-    hyprpm enable hyprgrass || exit 1
+    if [ -x "$hg_dir/build.sh" ]; then
+      "$hg_dir/build.sh" || exit 1
+      # Never swap hyprgrass inside a running Hyprland: an unloaded copy stays mapped (GNU-unique
+      # symbols), and the new one's init found the old one's GestureManager and crashed Hyprland
+      # (2026-11-12). So load now only into a session that never had it; else at the next login.
+      if find_instance && [ -n "$(loaded_plugin_files | grep hyprgrass)$(grep -s hyprgrass "/proc/$(hypr_pid)/maps")" ]; then
+        rm -f "$off" "$loading"
+        note "touch plugin rebuilt" "log out and in to switch to it (it cannot be swapped in a running session)"
+        start_helpers; exit 0
+      fi
+    else
+      command -v hyprpm >/dev/null || { say "hyprpm is not installed"; exit 1; }
+      hyprpm update || exit 1
+      hyprpm list 2>&1 | grep -q hyprgrass || yes | hyprpm add https://github.com/horriblename/hyprgrass || exit 1
+      hyprpm enable hyprgrass || exit 1
+    fi
     rm -f "$off" "$loading"; load; rc=$?; start_helpers; exit $rc ;;
   status)
     [ -e "$off" ] && echo "switch: OFF (plugins.off exists)" || echo "switch: on"
@@ -190,6 +237,7 @@ case "${1:-status}" in
     if find_instance; then
       echo "hyprland: $HYPRLAND_INSTANCE_SIGNATURE"; hyprctl plugin list
     else echo "hyprland: not running"; fi
+    patched_current && echo "patched plugin: current ($patched_so)" || echo "patched plugin: missing or stale ('yoga-touch update')"
     command -v hyprpm >/dev/null && { echo "hyprpm:"; hyprpm list 2>&1 | sed 's/^/  /'; } || echo "hyprpm: not installed"
     echo "osk: $("$bindir/yoga-osk" status 2>&1)" ;;
   *) sed -n '2,/^set -u/p' "$0" | sed '$d;s/^# \{0,1\}//' >&2; exit 2 ;;
