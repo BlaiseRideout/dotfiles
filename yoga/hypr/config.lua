@@ -109,9 +109,9 @@ return {
         -- circle, as workspaces 4-8 have in hyprland.lua)
         workspace_dot = "\u{f111}",
         full_start = { "launcher", "workspaces", "sysmon_cpu_temp", "sysmon_cpu", "sysmon_3",
-                       "laptop_battery", "zmk", "media_player" },
-        full_end = { "fsearch", "tray", "bluetooth", "network", "volume",
-                     "brightness", "caffeine", "notifications", "OSK", "clock", "session" },
+                       "zmk", "laptop_battery", "brightness", "media_player" },
+        full_end = { "tray", "bluetooth", "network", "volume", "caffeine",
+                      "notifications", "OSK", "clock", "session" },
         plain = { start = { "workspaces" }, center = { "active_window" },
                   end_ = { "fsearch", "tray", "osk", "clock" } },
     },
