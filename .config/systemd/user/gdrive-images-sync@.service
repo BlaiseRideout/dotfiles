@@ -1,0 +1,13 @@
+# Two-way sync of ~/images/%i with gdrive:images/%i (see ~/scripts/gdrive-images-sync).
+# Instances are enabled per host in home/gdrive-images.nix.
+# Logs: journalctl --user -u 'gdrive-images-sync@*'
+[Unit]
+Description=Sync ~/images/%i with Google Drive
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=%h/scripts/gdrive-images-sync %i

@@ -1,0 +1,8 @@
+# Filters for ~/scripts/gdrive-images-sync (rclone bisync).
+# After editing, run it once per folder with --resync.
+- Thumbs.db
+- desktop.ini
+- .DS_Store
+- *.tmp
+- *.part
+- .~lock.*#

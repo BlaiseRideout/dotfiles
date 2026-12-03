@@ -2,8 +2,9 @@
 # nhuto-Mint.nix (Linux Mint) and used as is by the CachyOS install.
 { dotfilesLink, ... }:
 {
-  imports = [ ../noctalia.nix ../llama-utils.nix ];
+  imports = [ ../noctalia.nix ../llama-utils.nix ../gdrive-images.nix ];
   llama-utils.role = "server";
+  gdrive-images.folders = [ "OC" "wallpapers" ];
 
   xdg.configFile."noctalia/host.toml".source = dotfilesLink ".config/noctalia/hosts/nhuto.toml";
   xdg.dataFile."noctalia/plugins/zmk-battery".source = dotfilesLink ".local/share/noctalia/plugins/zmk-battery";

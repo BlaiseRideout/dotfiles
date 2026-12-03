@@ -4,7 +4,8 @@
 # checkout path, no Clip Studio launcher, ...) would go here as yoga.* options.
 { ... }:
 {
-  imports = [ ../../yoga/nix/module.nix ../llama-utils.nix ];
+  imports = [ ../../yoga/nix/module.nix ../llama-utils.nix ../gdrive-images.nix ];
   llama-utils.role = "client";
+  gdrive-images.folders = [ "wallpapers" ];
   yoga.enable = true;
 }

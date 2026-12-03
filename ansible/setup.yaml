@@ -277,6 +277,7 @@
         - smplayer          # the default video player (video_mimes)
         - mplayer
         - dropbox
+        - rclone            # Google Drive sync (home/gdrive-images.nix)
         - spotify-client
         - flatpak
       pacman:
@@ -285,6 +286,7 @@
         - keepassxc
         - smplayer          # the default video player (video_mimes)
         - mplayer
+        - rclone            # Google Drive sync (home/gdrive-images.nix)
         - spotify-launcher
         - discord
         - flatpak

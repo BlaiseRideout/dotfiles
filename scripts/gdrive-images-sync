@@ -1,0 +1,28 @@
+#!/bin/sh
+# Two-way sync of ~/images/<folder> with gdrive:images/<folder> (rclone bisync).
+# Run by gdrive-images-sync@<folder>.service; also fine by hand:
+#   gdrive-images-sync wallpapers [extra rclone flags, e.g. --dry-run]
+#
+# The first run on a machine (no bisync listings yet) does a --resync, which
+# copies whatever is missing on either side and deletes nothing. Changing the
+# filter file also needs one: run this with --resync. Google Docs are skipped
+# (they stay on Drive only); deletions from Drive go to the Drive bin; bisync
+# stops if a run would delete more than half the files.
+set -eu
+folder=${1:?usage: gdrive-images-sync <folder under ~/images> [rclone flags]}
+shift
+local_dir="$HOME/images/$folder"
+mkdir -p "$local_dir"
+workdir="${XDG_CACHE_HOME:-$HOME/.cache}/rclone/bisync"
+if ! ls "$workdir"/*"images_${folder}..gdrive_images_${folder}.path1.lst" >/dev/null 2>&1; then
+	echo "no bisync baseline for $folder yet: running --resync"
+	set -- "$@" --resync
+fi
+exec rclone bisync "$local_dir" "gdrive:images/$folder" \
+	--drive-skip-gdocs \
+	--filters-file "$HOME/.config/rclone/images-bisync.filter" \
+	--compare size,modtime,checksum \
+	--conflict-resolve newer --conflict-loser num \
+	--resilient --recover --max-lock 2m \
+	--track-renames --tpslimit 8 \
+	"$@"
