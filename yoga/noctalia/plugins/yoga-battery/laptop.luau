@@ -1,8 +1,10 @@
 --!nonstrict
--- The laptop's battery as a small gauge like the CPU/RAM ones: a battery glyph and a
--- vertical level bar, no number (the percentage and state are in the tooltip). The
--- glyph switches to the charging one while plugged in and charging; the bar goes
--- pink at low_threshold and red at critical_threshold unless it is charging.
+-- The laptop's battery as a single glyph, no bar or number (the percentage and state
+-- are in the tooltip): the battery outline fills in quarters with the level, shows a
+-- bolt while charging, a plain plug while on the charger but not charging (Full, or
+-- held at a charge limit; Tabler's battery-plugged draws off-centre), and an
+-- exclamation mark at critical_threshold. It goes pink at
+-- low_threshold and red at critical_threshold unless it is charging.
 -- Click is bound in the host config (opens the control center's Power tab).
 -- Hidden on a machine without a battery. Drawn from the poller's "laptop" snapshot.
 
@@ -10,11 +12,10 @@ local SNAPSHOT_KEY = "laptop"
 
 local snapshot = noctalia.state.get(SNAPSHOT_KEY) or {}
 
--- Same pixel arithmetic as the keyboard meter: the 12-unit track is 15px at the
--- bar's 1.25 scale, whole-pixel fills only.
-local PX = 1.25
-local function fillHeight(fraction)
-	return math.round(12 * PX * fraction) / PX
+-- The outline's fill in quarters: battery-4 above 87%, ..., empty (battery) at 12% or less
+local function levelGlyph(level)
+	local quarters = math.clamp(math.floor((level + 12) / 25), 0, 4)
+	return quarters == 0 and "battery" or `battery-{quarters}`
 end
 
 local function render()
@@ -33,27 +34,17 @@ local function render()
 	local isLow = not charging and level <= low
 	local color = isCritical and "error" or (isLow and "primary" or "#ffffff")
 
-	local fraction = math.clamp(level / 100, 0, 1)
-	local bar = ui.column({
-		width = 4,
-		height = 12,
-		justify = "end",
-		fill = "#ffffff4d",
-		radius = 2,
-	}, fraction > 0 and {
-		ui.box({
-			width = 4,
-			height = fillHeight(fraction),
-			fill = color,
-			radius = 2,
-		}),
-	} or {})
-
-	local glyph = charging and "battery-charging" or "battery-4"
-	barWidget.render(ui.row({ gap = 4, align = "center" }, {
-		ui.glyph({ name = glyph, color = color }),
-		bar,
-	}))
+	local glyph
+	if charging then
+		glyph = "battery-charging"
+	elseif status == "Full" or status == "Not charging" then
+		glyph = "plug"
+	elseif isCritical then
+		glyph = "battery-exclamation"
+	else
+		glyph = levelGlyph(level)
+	end
+	barWidget.render(ui.glyph({ name = glyph, color = color }))
 	barWidget.setTooltip({
 		{ key = "Battery", value = `{level}%` },
 		{ key = "Status", value = status ~= "" and status or noctalia.tr("tooltip.unknown") },

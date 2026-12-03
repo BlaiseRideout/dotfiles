@@ -62,7 +62,7 @@ default = false
 id = "meter"
 entry = "widget.luau"
 
-# The laptop's own battery as a gauge (laptop.sh reads /sys/class/power_supply)
+# The laptop's own battery as a glyph (laptop.sh reads /sys/class/power_supply)
 [[widget]]
 id = "laptop"
 entry = "laptop.luau"

@@ -3,7 +3,7 @@
 # whole, so these repeat the shared primary-monitor layout with the Yoga's changes:
 #   - no GPU gauges (sysmon_2 is the GPU temperature, sysmon_gpu the GPU usage):
 #     the Meteor Lake iGPU has neither
-#   - the laptop battery as a gauge on the left (blaise/yoga-battery:laptop, reading
+#   - the laptop battery as a glyph on the left (blaise/yoga-battery:laptop, reading
 #     /sys/class/power_supply) and a brightness button
 #   - the keyboard battery (blaise/yoga-battery, yoga/noctalia/plugins, a fork of the
 #     desktop's zmk-battery): the Yoga's own Bluetooth keyboard as one bar, the Corne
@@ -25,7 +25,7 @@ pill_scale = 1.5
 scale = 1.0
 type = "blaise/yoga-battery:meter"
 
-# The laptop's own battery as a gauge like the CPU/RAM ones (icon + level bar, the
+# The laptop's own battery as one glyph showing its level and charging state (the
 # percentage is in the tooltip); replaces the built-in text battery widget.
 [widget.laptop_battery]
 scale = 1.0
