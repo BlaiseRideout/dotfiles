@@ -108,7 +108,7 @@ start() {
     stop_wvkbd; sleep 0.2   # laid out for different screens: start afresh
   fi
   out=$plan_output
-  rm -f "$height_file"
+  rm -f "$height_file" "${XDG_RUNTIME_DIR:-/tmp}/yoga-osk.held"   # held: a dead wvkbd may leave it
   if [ "$plan_mode" = float ]; then
     args=(--hidden -H "$((float_height + 60))" -L "$float_height" --non-exclusive --fn "Sans 14")
   else
