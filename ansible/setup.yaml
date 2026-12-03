@@ -545,6 +545,17 @@
       become: true
       ansible.builtin.command: "tailscale set --operator={{ ansible_facts['user_id'] }}"
 
+    # The tailnet overrides local DNS, which a captive portal blocks until you log
+    # in. This hook turns Tailscale DNS off while NetworkManager sees a portal.
+    - name: Pause Tailscale DNS behind captive portals
+      become: true
+      ansible.builtin.copy:
+        src: ../etc/NetworkManager/dispatcher.d/90-tailscale-captive-portal
+        dest: /etc/NetworkManager/dispatcher.d/90-tailscale-captive-portal
+        owner: root
+        group: root
+        mode: "0755"
+
     # --- Pi installation (pi.dev) ----------------------------------------------------
     # Note: The install.sh script opens an interactive installer when run with no
     # arguments, using a menu with keys y/u/n. Installing from a script requires
