@@ -41,6 +41,7 @@ import glob
 import os
 import selectors
 import signal
+import socket
 import sys
 import time
 
@@ -282,8 +283,27 @@ def find_hidraw():
     return None
 
 
+def tell_touchpad(on):
+    """The bottom panel's verdict to yoga-touchpad, which owns the touchpad strip: it lets go of
+    what is on the pad now and ignores those contacts until they lift (disabling the virtual
+    touchpad in Hyprland alone let a palm still resting when the panel came back move the cursor).
+    Never waits for the answer; a missing daemon (touchpad off, not installed) is fine."""
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "yoga-touchpad", "ctl.sock")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(0.02)
+        s.connect(path)
+        s.sendall(b'{"cmd": "palm", "on": %s}\n' % (b"true" if on else b"false"))
+    except OSError:
+        pass
+    finally:
+        s.close()
+
+
 def set_suppressed(node, on):
     """-> the answer of yoga_set_touch_suppressed(), or an error text."""
+    if node == "bottom":
+        tell_touchpad(on)
     return yoga_state.hypr_repl(f"return yoga_set_touch_suppressed('{node}', {'true' if on else 'false'})")[1]
 
 

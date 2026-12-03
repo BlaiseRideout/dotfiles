@@ -48,6 +48,27 @@ not a clickpad, and tap-to-click, tap-and-drag, natural scrolling and the rest a
 (Hyprland's `input.touchpad.*`, per device with `hl.device`) like on any other touchpad. libinput's own default for a
 pad with a left button is tapping off, but Hyprland sets `tap_to_click` itself (true unless you changed it).
 
+## Palms
+
+The strip in front of the docked keyboard is where the palms rest, and the controller reports no contact size, so
+three things keep a palm off the pad:
+
+- **yoga-palm** ([palm.md](palm.md)) spots a palm by how few frames the controller sends for it, and tells this daemon
+  directly: what is on the pad or holds a button is let go and stays ignored until it lifts, and new contacts are
+  ignored while the palm holds. A verdict not repeated for 12 s is dropped (yoga-palm repeats it every 5 s), so a dead
+  yoga-palm cannot leave the pad off. It needs 160 ms of a contact to decide; the next two rules cover typing.
+- **Docked keyboard: libinput's disable-while-typing.** libinput pairs a touchpad only with an internal keyboard; the dock
+  keyboard is Bluetooth and reaches Hyprland as keyd's virtual keyboard, so it never paired.
+  `yoga/libinput/yoga.quirks` (installed as `/etc/libinput/local-overrides.quirks` by ansible) makes both internal, and
+  the udev rule marks the virtual touchpad internal. libinput reads quirks when Hyprland starts: next login.
+- **On-screen keyboard:** its keys never pass through libinput, but every touch on it passes through this daemon, so a
+  pad or button contact that starts while a key is down or within `[palm] typing_hold_ms` (500) of the last one is
+  ignored for its whole life. Only for the `osk` strip. A **held Shift, Ctrl, Alt or Super** does not count: the
+  patched wvkbd keeps `$XDG_RUNTIME_DIR/yoga-osk.held` while a finger holds one, and the pad and buttons work as
+  usual meanwhile, so Ctrl + click, Super + drag (move a window) or Super + right button + drag (resize) works with one hand on the keyboard and one on the pad.
+
+`yoga-touchpad status` shows the palm state and how many contacts were ignored.
+
 ## When it is active and where the strip is
 
 | Situation | Strip (fraction of the screen, y = 0 at the hinge) |

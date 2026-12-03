@@ -1,0 +1,24 @@
+# libinput quirks for the Yoga Book 9i. Installed as /etc/libinput/local-overrides.quirks by
+# ansible/yoga.yaml (libinput reads only that file from /etc; it is read when the compositor
+# starts, so a change takes effect at the next login).
+#
+# Disable-while-typing for the virtual touchpad (yoga-touchpad, the strip in front of the docked
+# keyboard, where the palms rest): libinput pairs a touchpad only with a keyboard it takes for
+# internal. The dock keyboard is a Bluetooth keyboard (external by default) and, with the home row
+# mods on, reaches the compositor as keyd's virtual keyboard (no integration at all), so typing
+# never paused the pad. Both count as the laptop's own keyboard here. (The on-screen keyboard's
+# keys never pass through libinput; yoga-touchpad handles that case itself.)
+
+[Yoga Book 9 dock keyboard via keyd]
+MatchUdevType=keyboard
+MatchBus=usb
+MatchVendor=0x0FAC
+MatchProduct=0x0ADE
+AttrKeyboardIntegration=internal
+
+[Yoga Book 9 Bluetooth dock keyboard]
+MatchUdevType=keyboard
+MatchBus=bluetooth
+MatchVendor=0x17EF
+MatchProduct=0x616A
+AttrKeyboardIntegration=internal

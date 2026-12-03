@@ -182,6 +182,15 @@
       ansible.builtin.shell: udevadm control --reload-rules && udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change
       when: yoga_touchpad_udev.changed
 
+    - name: Make sure /etc/libinput exists
+      ansible.builtin.file: { path: /etc/libinput, state: directory, mode: "0755" }
+
+    - name: Make the dock keyboard internal for libinput (disable-while-typing on the virtual touchpad)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../yoga/libinput/yoga.quirks"
+        dest: /etc/libinput/local-overrides.quirks
+        mode: "0644"
+
     - name: Give the logged-in user the touch controller's raw HID reports (palm rejection)
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../yoga/udev/64-yoga-palm.rules"

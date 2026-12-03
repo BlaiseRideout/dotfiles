@@ -14,4 +14,8 @@ ACTION=="remove", GOTO="yoga_touchpad_end"
 SUBSYSTEM=="input", KERNEL=="event*", \
   ATTRS{name}=="INGENIC Gadget Serial and keyboard Touchscreen Bottom", \
   TAG+="uaccess", SYMLINK+="input/yoga-touch-bottom"
+# the virtual touchpad is the laptop's own (libinput pairs it with the internal keyboard for
+# disable-while-typing; yoga/libinput/yoga.quirks makes the dock keyboard internal)
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Yoga Virtual Touchpad", \
+  ENV{ID_INTEGRATION}="internal", ENV{ID_INPUT_TOUCHPAD_INTEGRATION}="internal"
 LABEL="yoga_touchpad_end"

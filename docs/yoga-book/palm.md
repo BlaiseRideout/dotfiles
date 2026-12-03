@@ -60,8 +60,10 @@ peel-off reports are covered), or, if reports just stop without a lift report, f
 this is how long it is covered. A finger touching in that time is swallowed too.
 While the pen is near a panel that panel's touch does not work: that is the price of drawing with a hand on the glass.
 
-The bottom touchpad strip is `yoga-touchpad`'s ([touchpad.md](touchpad.md)); it grabs the real node, so nothing here
-changes it.
+The bottom touchpad strip is `yoga-touchpad`'s ([touchpad.md](touchpad.md)). Besides switching the node off in
+Hyprland, every verdict for the bottom node goes straight to `yoga-touchpad` too (`{"cmd": "palm"}` on its control
+socket, repeated every 5 s while it holds): it lets go of whatever is on the pad or holds a button and ignores those
+contacts until they lift, so a palm still resting when the node comes back on cannot move the cursor.
 
 ## Tuning
 

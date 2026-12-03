@@ -117,6 +117,15 @@ DEFAULTS = {
     },
     "screen": {"name": "Yoga Virtual Touchscreen Bottom"},
     "hyprland": {"poke": True},  # run yoga_apply_devices() after the devices appear
+    # Palms (docs/yoga-book/touchpad.md, "Palms"). The controller reports no contact size, so a palm
+    # is caught two ways here: yoga-palm (the frame-density detector) tells this daemon over the
+    # control socket, and every touchpad/button contact is let go and ignored until it lifts; and
+    # under the on-screen keyboard, a touchpad or button contact that starts while a key is down or
+    # within typing_hold_ms of the last key is ignored for its whole life (libinput's
+    # disable-while-typing cannot see wvkbd's keys; the docked keyboard gets libinput's own, through
+    # yoga/libinput/yoga.quirks). A held Shift/Ctrl/Alt/Super is not typing: while wvkbd says a finger
+    # holds one ($XDG_RUNTIME_DIR/yoga-osk.held), pad contacts start as usual (Ctrl + click/drag).
+    "palm": {"typing_hold_ms": 500},
 }
 
 SOURCE_FALLBACK = {  # used by `simulate`/`selftest` and --dry-run without the device
@@ -124,6 +133,7 @@ SOURCE_FALLBACK = {  # used by `simulate`/`selftest` and --dry-run without the d
 }
 
 VENDOR, PRODUCT_PAD, PRODUCT_SCREEN = 0x17EF, 0x6162, 0x6163
+PALM_STALE_S = 12.0     # a palm verdict yoga-palm has not repeated for this long is dropped
 
 
 def deep_merge(base, over):
@@ -185,6 +195,12 @@ def osk_strip_top():
         return None     # laid out for a different panel orientation (stale file)
     top = (h + OSK_GAP_PX) / ph if ph > 0 else 0
     return round(top, 4) if 0.2 < top < 0.9 else None
+
+
+def osk_mod_held():
+    """True while a finger holds Shift/Ctrl/Alt/Super on the on-screen keyboard: the patched wvkbd keeps
+    $XDG_RUNTIME_DIR/yoga-osk.held for exactly that long (yoga/wvkbd/yoga.patch, kbd_publish_held)."""
+    return (runtime_dir() / "yoga-osk.held").exists()
 
 
 def log(msg):
@@ -527,6 +543,39 @@ class Router:
         # set by Active: -> the device's current slot. The kernel sends ABS_MT_SLOT only when the
         # slot changes, so after a drop our idea of it may be stale.
         self.resync_slot = None
+        self.palm = False           # yoga-palm sees a palm on the bottom panel: nothing new reaches the pad
+        self.typing_hold = 0.0      # s; > 0: no pad/button contact starts this soon after a screen touch
+        self.typing_until = 0.0
+        self.ignored = 0            # contacts kept off the pad by the two rules above
+        self.mod_held = lambda: False   # -> a modifier is held on the on-screen keyboard: not typing
+        self.clock = time.monotonic
+
+    def set_palm(self, on):
+        """yoga-palm's verdict for the bottom panel. On: whatever is on the pad or holds a button is
+        let go now and stays ignored until it lifts, and new contacts are ignored too."""
+        on = bool(on)
+        if on == self.palm:
+            return
+        self.palm = on
+        if on:
+            for slot, ct in self.contacts.items():
+                if ct.dest in ("pad", "btn"):
+                    self._sink(ct).up(slot)
+                    ct.dest = "none"
+                    self.ignored += 1
+            self.pad.sync()
+            if self.buttons is not None:
+                self.buttons.sync()
+
+    def _typing(self):
+        if self.typing_hold <= 0:
+            return False
+        if not (any(c.dest == "screen" and not c.dead for c in self.contacts.values())
+                or self.clock() < self.typing_until):
+            return False
+        # a finger holding Ctrl/Shift/Alt/Super is a key down too, but the other hand on the pad is
+        # meant (Ctrl + click, Shift + drag): checked only now, so only for contacts that would wait
+        return not self.mod_held()
 
     def set_rect(self, rect, button_rects=()):
         """New strip: only contacts that START later use it."""
@@ -588,6 +637,8 @@ class Router:
 
     def _flush_contact(self, slot, ct):
         if ct.dead:
+            if ct.dest == "screen" and self.typing_hold > 0:
+                self.typing_until = self.clock() + self.typing_hold
             if ct.dest in ("pad", "screen", "btn"):
                 self._sink(ct).up(slot)
             if self.contacts.get(slot) is ct:
@@ -597,7 +648,12 @@ class Router:
             return
         if ct.dest is None:
             ct.rect = self.rect
-            if ct.rect is not None and ct.rect.contains(ct.x, ct.y):
+            on_pad = ((ct.rect is not None and ct.rect.contains(ct.x, ct.y))
+                      or self._button_at(ct.x, ct.y) is not None)
+            if on_pad and (self.palm or self._typing()):
+                ct.dest = "none"        # a palm, or a hand resting while typing: never reaches the pad
+                self.ignored += 1
+            elif ct.rect is not None and ct.rect.contains(ct.x, ct.y):
                 ok = self.pad.down(slot, ct.x - ct.rect.x0, ct.y - ct.rect.y0)
                 ct.dest = "pad" if ok else "none"
             elif self._button_at(ct.x, ct.y):
@@ -781,6 +837,12 @@ class Active:
         self.n_events = 0
         self.lost_at = None     # set while the real touchscreen is away (lose_source)
         self.drops = 0
+        self.palm = False       # yoga-palm's verdict for the bottom panel, kept by the Daemon
+
+    def typing_hold(self):
+        """Seconds a pad contact must start after the last on-screen-keyboard touch: only under the
+        on-screen keyboard (every screen touch there is a key; docked, the keyboard covers the rest)."""
+        return self.cfg["palm"]["typing_hold_ms"] / 1000 if self.key == "osk" else 0.0
 
     def device_slot(self):
         """The touchscreen's current MT slot, as the kernel has it (after a SYN_DROPPED)."""
@@ -809,6 +871,9 @@ class Active:
         if cfg["buttons"]["enabled"]:
             self.buttons = ButtonSink(self.pad.out, publish=not self.dry)
         self.router = Router(self.pad, self.screen, self.rect, buttons=self.buttons, button_rects=self.button_rects)
+        self.router.set_palm(self.palm)
+        self.router.typing_hold = self.typing_hold()
+        self.router.mod_held = osk_mod_held
         self.router.resync_slot = self.device_slot
         # let Hyprland find the new devices and bind the touchscreen before it receives touches
         if wait_hypr:
@@ -861,6 +926,7 @@ class Active:
             self.router.pad = self.pad
         self.rect, self.button_rects = rect, button_rects
         self.router.set_rect(rect, button_rects)
+        self.router.typing_hold = self.typing_hold()
         log(f"strip -> {key} {rect}")
 
     def lose_source(self):
@@ -965,6 +1031,8 @@ class Daemon:
         self.reason = "starting"
         self.t0 = time.monotonic()
         self.sock = None
+        self.palm = False                # yoga-palm: a palm on the bottom panel (the `palm` command)
+        self.palm_at = 0.0
 
     # -- inputs -----------------------------------------------------------------
     def poll_inputs(self, now):
@@ -975,6 +1043,13 @@ class Daemon:
         if now < self.next_poll:
             return
         self.next_poll = now + 0.1
+        if self.palm and now - self.palm_at > PALM_STALE_S:
+            # yoga-palm repeats "on" every 5 s while it holds: it stopped (or died) without an "off"
+            log(f"palm not confirmed for {PALM_STALE_S:.0f} s; touchpad back on")
+            self.palm = False
+            if self.active and self.active.router:
+                self.active.palm = False
+                self.active.router.set_palm(False)
         a = self.cfg["activation"]
         st = self.consumer.get(now)
         if self.consumer.source != self.source:
@@ -1094,6 +1169,7 @@ class Daemon:
 
     def activate(self, key, why):
         a = Active(self.cfg, key, self.dry)
+        a.palm = self.palm
         try:
             a.open()
         except Exception as ex:
@@ -1162,6 +1238,8 @@ class Daemon:
             f"touchpad  {'ON' if a else 'off'}   mode {self.override}   ({self.reason})",
             f"keyboard  position {self.dock_raw} raw / {self.dock_eff} debounced ({pos.get(self.dock_eff)}); state from {self.source}",
             f"posture   bottom panel on={self.posture[0]} transform={self.posture[1]} ({self.posture[2]})",
+            f"palm      {'ON (yoga-palm): touchpad contacts ignored' if self.palm else 'none'}"
+            + (f"; {self.active.router.ignored} contacts ignored this activation" if self.active and self.active.router else ""),
             f"osk       {'visible' if self.osk else 'not visible / not checked'}"
             f"   activation: dock={self.cfg['activation']['dock']} osk={self.cfg['activation']['osk']}",
         ]
@@ -1191,6 +1269,17 @@ class Daemon:
                 self.retry_at = 0
                 self.apply(time.monotonic())
                 reply = {"ok": True, "text": self.status_text()}
+            elif cmd == "palm":
+                # yoga-palm, on every change and again every few seconds while it holds (so a
+                # restarted daemon learns it). Logged on changes only.
+                on = bool(req.get("on"))
+                if on != self.palm:
+                    log(f"palm {'on the bottom panel: touchpad contacts ignored' if on else 'gone'}")
+                self.palm, self.palm_at = on, time.monotonic()
+                if self.active and self.active.router:
+                    self.active.palm = on
+                    self.active.router.set_palm(on)
+                reply = {"ok": True, "text": "palm " + ("on" if on else "off")}
             elif cmd == "status":
                 reply = {"ok": True, "text": self.status_text()}
             else:
@@ -1529,6 +1618,62 @@ def selftest():
     c5["panel"]["invert_x"] = True
     ib = dict(strip_layout(c5, "dock1", src)[1])
     check("invert_x puts the user's left button at the digitiser's high x", ib["left"].x0 > ib["right"].x0, str(ib))
+
+    # 14. palms: yoga-palm's verdict lets go of what is on the pad and keeps it off until it lifts
+    pad, scr, r, s = fresh()
+    btn = r.buttons
+    s.down(0, 5000, fy); s.down(1, bl.x0 + 100, by); s.syn()
+    r.set_palm(True)
+    check("palm: the pad contact is lifted", pad.count() == 0 and vals(pad, e.ABS_MT_TRACKING_ID)[-1] == -1)
+    check("palm: the held button is released", btn.count() == 0 and vals(btn, e.BTN_LEFT) == [1, 0])
+    n = len(pad.out.events)
+    s.move(0, 5200, fy + 100); s.syn()
+    s.down(2, 6000, fy); s.syn()
+    check("palm: a resting contact and a new one write nothing", len(pad.out.events) == n, str(pad.out.events[n:]))
+    s.down(3, 5000, oy); s.syn()
+    check("palm: the rest of the screen still works", scr.count() == 1)
+    r.set_palm(False)
+    s.move(0, 5400, fy + 200); s.syn()
+    check("palm gone: a contact from before stays ignored until it lifts", len(pad.out.events) == n)
+    s.up(0); s.up(2); s.up(1); s.syn()
+    s.down(0, 5000, fy); s.syn()
+    check("palm gone: a new contact reaches the pad", pad.count() == 1)
+
+    # 15. typing on the on-screen keyboard: no pad or button contact starts during or just after a key
+    pad, scr, r, s = fresh()
+    btn = r.buttons
+    clock = [100.0]
+    r.clock = lambda: clock[0]
+    r.typing_hold = 0.5
+    s.down(0, 5000, oy); s.syn()                        # a key held down
+    s.down(1, 5000, fy); s.down(2, bl.x0 + 100, by); s.syn()
+    check("typing: a pad or button touch during a key is ignored", pad.count() == 0 and btn.count() == 0)
+    s.up(0); s.syn()
+    clock[0] += 0.3
+    s.down(3, 6000, fy); s.syn()
+    check("typing: ... and 0.3 s after it", pad.count() == 0)
+    s.move(1, 5300, fy + 300); s.syn()
+    check("typing: an ignored contact stays ignored after the hold", pad.count() == 0)
+    clock[0] += 0.3
+    s.down(4, 7000, fy); s.syn()
+    check("typing: 0.6 s after the last key the pad works", pad.count() == 1)
+    s.down(5, 5000, oy); s.syn()
+    check("typing: a key while the pad is in use does not cut the pad contact", pad.count() == 1 and scr.count() == 1)
+    pad, scr, r, s = fresh()
+    s.down(0, 5000, oy); s.syn(); s.up(0); s.syn(); s.down(1, 5000, fy); s.syn()
+    check("typing hold 0 (docked strip): the pad works straight after a screen touch", pad.count() == 1)
+    pad, scr, r, s = fresh()
+    btn = r.buttons
+    r.typing_hold = 0.5
+    held = [True]
+    r.mod_held = lambda: held[0]
+    s.down(0, 5000, oy); s.syn()                        # Ctrl held on the keyboard
+    s.down(1, bl.x0 + 100, by); s.down(2, 5000, fy); s.syn()
+    check("typing: with a modifier held, the button and the pad work (Ctrl + drag)",
+          pad.count() == 1 and btn.count() == 1 and vals(btn, e.BTN_LEFT) == [1])
+    held[0] = False
+    s.up(1); s.up(2); s.down(3, 5000, fy); s.syn()
+    check("typing: once the modifier is let go, a key down blocks the pad again", pad.count() == 0)
 
     log(f"{'ALL PASSED' if not failures else 'FAILED: ' + ', '.join(failures)}")
     return 1 if failures else 0
