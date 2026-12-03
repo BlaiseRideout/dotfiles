@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 result
+
+# T3 Code rewrites its tray icons on every launch (new PNG tIME chunk), so
+# they'd always show as modified; it recreates them on a fresh checkout.
+.local/share/icons/hicolor/256x256/apps/com.t3tools.*.png
