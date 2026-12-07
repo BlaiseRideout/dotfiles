@@ -1,11 +1,13 @@
 # Filters for ~/scripts/gdrive-sync (rclone bisync), shared by every synced path.
 # After an edit, each path's next run does a --resync by itself.
+# hidden files and folders (.DS_Store, .~lock.*#, .venv, editor/tool state...)
+- .*
+- .*/**
+- **/.*/**
 - Thumbs.db
 - desktop.ini
-- .DS_Store
 - *.tmp
 - *.part
-- .~lock.*#
 # rebuildable / machine-specific
 - *venv/**
 - **/*venv/**

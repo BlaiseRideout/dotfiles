@@ -1,0 +1,15 @@
+# Starts gdrive-sync@%i.service soon after anything under ~/%I changes (see
+# ~/scripts/gdrive-sync-watch), so uploads don't wait for the 10-minute timer,
+# which stays on for downloads. Instances come from home/gdrive-sync.nix.
+# Logs: journalctl --user -u 'gdrive-sync-watch@*'
+[Unit]
+Description=Watch ~/%I for changes to upload to Google Drive
+
+[Service]
+ExecStart=%h/scripts/gdrive-sync-watch %I
+Restart=on-failure
+RestartSec=30s
+Nice=10
+
+[Install]
+WantedBy=default.target

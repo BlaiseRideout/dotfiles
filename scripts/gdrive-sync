@@ -1,6 +1,7 @@
 #!/bin/sh
 # Two-way sync of ~/<path> with gdrive:<path> (rclone bisync). Run every 10 min
-# by gdrive-sync@<systemd-escaped path>.timer, enabled per host with
+# by gdrive-sync@<systemd-escaped path>.timer, and soon after local changes by
+# gdrive-sync-watch@<same>.service (scripts/gdrive-sync-watch), enabled per host with
 # gdrive-sync.paths in home/hosts/<host>.nix (module home/gdrive-sync.nix).
 # Also fine by hand:
 #   gdrive-sync images/wallpapers [extra rclone flags, e.g. --dry-run]

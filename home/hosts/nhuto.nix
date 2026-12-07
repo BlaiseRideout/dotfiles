@@ -7,7 +7,7 @@
   gdrive-sync.paths = {
     "images/OC" = { };
     "images/wallpapers" = { };
-    "videos/projects" = { };
+    "videos/projects".watchQuiet = 120;   # renders write frames continuously
   };
 
   xdg.configFile."noctalia/host.toml".source = dotfilesLink ".config/noctalia/hosts/nhuto.toml";

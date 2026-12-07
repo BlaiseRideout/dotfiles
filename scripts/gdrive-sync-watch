@@ -1,0 +1,42 @@
+#!/bin/bash
+# Watch ~/<path> and run its sync (gdrive-sync@<systemd-escaped path>.service)
+# once nothing has changed for $GDRIVE_SYNC_WATCH_QUIET seconds (default 20),
+# so local changes reach Drive within seconds instead of at the next timer.
+# The 10-minute timer still runs: it's what pulls down changes made on Drive.
+# Run by gdrive-sync-watch@<escaped path>.service (home/gdrive-sync.nix);
+# INOTIFYWAIT points at inotify-tools from Nix.
+#
+# A sync that downloads files makes events of its own, so one more (no-op)
+# sync follows it. If a sync is already running when changes settle, this
+# waits for it to finish and then starts another, since the running one may
+# have listed the folder before the change.
+set -u
+path=${1:?usage: gdrive-sync-watch <path under ~, e.g. images/wallpapers>}
+path=${path%/}
+dir="$HOME/$path"
+quiet=${GDRIVE_SYNC_WATCH_QUIET:-20}
+unit="gdrive-sync@$(systemd-escape --path "/$path").service"
+mkdir -p "$dir"
+
+# Same things ~/.config/rclone/gdrive-bisync.filter leaves out, plus rclone's
+# own in-progress downloads (*.partial). --exclude keeps inotifywait out of
+# those folders, but it still reports creating or deleting one, hence the grep.
+exclude='(/\.|/(Thumbs\.db|desktop\.ini)$|\.(tmp|part|partial|pyc)$|venv(/|$)|/(__pycache__|node_modules)(/|$))'
+
+state() { systemctl --user show -P ActiveState "$unit"; }
+
+"${INOTIFYWAIT:-inotifywait}" -m -r -q \
+	-e close_write,create,delete,moved_to,moved_from,attrib \
+	--exclude "$exclude" --format '%e %w%f' "$dir" |
+grep --line-buffered -Ev "$exclude" |
+while read -r first; do
+	# Wait for $quiet seconds without events. read -t returns >128 on
+	# timeout and 1 when inotifywait has gone away.
+	while read -r -t "$quiet" _; rc=$?; [ "$rc" -eq 0 ]; do :; done
+	[ "$rc" -gt 128 ] || exit 1
+	echo "changed: ${first#* } ..."
+	while [ "$(state)" = activating ]; do sleep 5; done
+	systemctl --user start "$unit" || echo "$unit failed; next change or the timer retries"
+done
+echo "inotifywait stopped watching $dir" >&2
+exit 1
