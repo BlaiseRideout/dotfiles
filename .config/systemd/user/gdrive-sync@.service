@@ -1,0 +1,15 @@
+# Two-way sync of ~/%I with gdrive:%I (see ~/scripts/gdrive-sync); the
+# instance is the systemd-escaped path, e.g. gdrive-sync@images-wallpapers.
+# Instances (and per-path drop-ins) come from home/gdrive-sync.nix.
+# Logs: journalctl --user -u 'gdrive-sync@*'
+[Unit]
+Description=Sync ~/%I with Google Drive
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=infinity
+ExecStart=%h/scripts/gdrive-sync %I

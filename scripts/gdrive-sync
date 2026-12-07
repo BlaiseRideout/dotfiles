@@ -1,0 +1,43 @@
+#!/bin/sh
+# Two-way sync of ~/<path> with gdrive:<path> (rclone bisync). Run every 10 min
+# by gdrive-sync@<systemd-escaped path>.timer, enabled per host with
+# gdrive-sync.paths in home/hosts/<host>.nix (module home/gdrive-sync.nix).
+# Also fine by hand:
+#   gdrive-sync images/wallpapers [extra rclone flags, e.g. --dry-run]
+#
+# Compares size+modtime; GDRIVE_SYNC_CHECKSUM=1 (set per path by the module)
+# adds checksums. Skips Google Docs (they stay on Drive) and what
+# ~/.config/rclone/gdrive-bisync.filter excludes (Python envs, caches...).
+# A --resync (copies whatever is missing on either side, deletes nothing) runs
+# by itself the first time for a path, and again for each path after the
+# filter file changes. Deletions from Drive go to the Drive bin; bisync stops
+# if a run would delete more than half the files.
+set -eu
+path=${1:?usage: gdrive-sync <path under ~, e.g. images/wallpapers> [rclone flags]}
+shift
+path=${path%/}
+local_dir="$HOME/$path"
+mkdir -p "$local_dir"
+filter="$HOME/.config/rclone/gdrive-bisync.filter"
+workdir="${XDG_CACHE_HOME:-$HOME/.cache}/rclone/bisync"
+name=$(printf %s "$path" | tr '/ ' '__')
+stamp="$workdir/gdrive-sync_${name}.filter.md5"   # filter the listings were made with
+want=$(md5sum < "$filter" | cut -d' ' -f1)
+if ! ls "$workdir"/*"_${name}..gdrive_${name}.path1.lst" >/dev/null 2>&1; then
+	echo "no bisync baseline for $path yet: running --resync"
+	set -- "$@" --resync
+elif [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
+	echo "filter changed since the last sync of $path: running --resync"
+	set -- "$@" --resync
+fi
+compare=size,modtime
+[ "${GDRIVE_SYNC_CHECKSUM:-0}" = 1 ] && compare=size,modtime,checksum
+rclone bisync "$local_dir" "gdrive:$path" \
+	--drive-skip-gdocs \
+	--filters-file "$filter" \
+	--compare "$compare" \
+	--conflict-resolve newer --conflict-loser num \
+	--resilient --recover --max-lock 5m \
+	--track-renames --tpslimit 8 --transfers 8 \
+	"$@"
+case " $* " in *" --dry-run "*) ;; *) mkdir -p "$workdir"; echo "$want" > "$stamp" ;; esac

@@ -1,0 +1,696 @@
+#!/usr/bin/env python3
+"""Crop new wallpapers in ~/images/wallpapers/holo/wide into dualwide, ultrawide and vertical.
+
+For each new image in wide/:
+  1. A local vision model (llama.cpp router, 127.0.0.1:9931) marks each character's face, whole head (on a
+     close-up around the face), hands and shoulders, plus the primary and secondary subjects.
+  2. For each target aspect the crop is full-height (or full-width) and slid along the other axis. The main
+     character's face (largest) must stay inside; among those offsets it picks the best score: her whole head,
+     hands and shoulders in frame, the subjects' share in frame, her face near the centre, and no thin slivers
+     of cut-off objects (weights under "placement" below; HOLO_DEBUG=1 prints the score curve).
+  3. If no offset keeps the face in, the target is skipped. Otherwise the model looks at the crop itself
+     and accepts or rejects it ("does this still work as a wallpaper?").
+  4. A crop smaller than the monitor it is for is upscaled with waifu2x (nunif swin_unet "art" model, the
+     one unlimited.waifu2x.net runs): no denoising for PNG sources, the lowest level for JPEG sources.
+  5. The result lands in ../<target>/ (the Google Drive sync uploads it) and the decision, boxes and crop
+     offsets are recorded in ~/.local/state/holo-wallpapers/state.json, so an image is handled once.
+     Deleting a crop you don't like is final: it is not made again (only naming the file on the command
+     line re-crops it). Runs take a lock, so an hourly run never overlaps one still in progress.
+
+Reproducible: temperature 0, fixed seed, fixed model, fixed input resolution, thinking off, JSON-schema output.
+
+Usage:
+  holo-wallpapers                    process new images in wide/
+  holo-wallpapers FILE...            (re)process these files (path or name in wide/)
+  holo-wallpapers --dry-run FILE     decide and write previews to /tmp/holo-wallpapers, write nothing else
+  holo-wallpapers --mark-existing    record everything in wide/ as already handled (first-time setup)
+  --model ID                         vision model id on the router (default below)
+  --no-verify                        skip the model's look at each crop (geometry only)
+  --from-state                       re-place from the boxes saved last time (no model; for tuning weights)
+  --xcf                              also write xcf/<name>.<target>.xcf to re-frame by hand in GIMP (also for
+                                     rejected and no-fit targets)
+  --out DIR --targets a,b --no-upscale   review mode: write candidates to DIR/<target>/, record nothing
+  --place score|coverage|centroid             how the crop is positioned (default: PLACE below)
+  --keep head|face[+shoulders][+hands]  what must stay in frame for every target (default: KEEP below)
+"""
+import argparse, base64, io, json, os, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+from PIL import Image
+
+Image.MAX_IMAGE_PIXELS = None
+
+HOLO = Path.home() / "images/wallpapers/holo"
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "holo-wallpapers/state.json"
+ROUTER = "http://127.0.0.1:9931"
+KEY_FILE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "llama-serve/api-key"
+MODEL = "local/Qwen3.5-9B-official-Q4_K_M"
+NUNIF = Path.home() / ".local/share/holo-wallpapers"   # nunif checkout + venv (see setup in the README block below)
+PREVIEW_DIR = Path("/tmp/holo-wallpapers")
+XCF_DIR = "xcf"         # --xcf writes <holo>/xcf/<name>.<target>.xcf (outside the folders Noctalia reads)
+SEED = 1234
+DEBUG = bool(os.environ.get("HOLO_DEBUG"))   # print the placement score along the sliding axis
+VIEW_PX = 1280          # longest side of the image the model sees
+
+# target folder: (aspect w, aspect h, minimum output w, minimum output h)
+TARGETS = {
+    "dualwide": (32, 9, 5120, 1440),    # G95C 5120x1440
+    "ultrawide": (43, 18, 3440, 1440),  # 21:9 (3440x1440)
+    "vertical": (9, 16, 1080, 1920),    # AOC 24G15N rotated
+}
+# ---- placement
+WEIGHT = {"primary": 3.0, "secondary": 1.0}
+# What must stay fully inside each crop, per character: "head" (whole head with hair and headwear) or "face",
+# plus any of "shoulders", "hands" (joined with +, e.g. "head+hands"). If that cannot fit, the crop falls
+# back to the head, then to the face alone.
+KEEP = {"dualwide": "face", "ultrawide": "face", "vertical": "face"}
+# --place centroid: the crop is centred on the weighted mean of these objects' centres (a part's weight is
+# split across its points), then moved only as far as needed to keep KEEP inside.
+CENTROID_WEIGHT = {"face": 3.0, "hands": 2.0, "primary": 2.0, "shoulders": 1.0, "secondary": 1.0}
+# --place score (default): faces (KEEP) are hard; among offsets that keep them, maximise
+#   sum(BOX_WEIGHT * fraction of each box inside) + sum(POINT_WEIGHT * credit of each point),
+# where a point's credit ramps 0 -> 1 from POINT_RAMP outside the crop edge to POINT_RAMP inside it
+# (a point exactly on the edge counts half). Ties go to the offset closest to the centroid.
+BOX_WEIGHT = {"primary": 3.0, "secondary": 1.0}
+POINT_WEIGHT = {"hands": 3.5, "shoulders": 1.5}  # per point (two hands = 7, two shoulders = 3)
+SECONDARY_TOTAL = 2.0   # all secondary boxes together weigh this much, however many the model lists
+POINT_RAMP = 0.03       # fraction of the crop length
+# A point's credit ramps from 0 to 1 as its distance inside the crop edge goes from lo to hi, measured in face
+# widths of its character. A hand point is the hand's centre: 0 when the edge cuts through it, full once the
+# fingers are in. A shoulder exactly at the edge counts half.
+POINT_RAMP_FW = {"hands": (0.0, 0.35), "shoulders": (-0.3, 0.15)}
+SLIVER = 0.3            # fixed penalty for any box cut to a thin strip (looks bad whatever it is): part of it in frame, but that part
+SLIVER_FRAME = 0.12     # under this fraction of the crop (full penalty near 0, none at this width or when 60%+ is in)
+HEAD_WEIGHT = 5.0       # the main character's whole head (hair, ears, headwear): soft, but outweighs any one subject
+OTHER_FACE = 4.0        # other characters' faces: +OTHER_FACE when fully in frame; a partly cut face is
+                        # penalised (worst around half visible), so a face is either kept whole or left out
+OTHER_HEAD = 3.0        # other characters' heads (only the main character, the largest face, is kept by force)
+FACE_THIRDS = 0.6       # bonus for the face on a rule-of-thirds line (falls to 0 at THIRDS_BAND of the crop away)
+THIRDS_BAND = 0.08
+FACE_CENTRE = 2.0       # bonus for the faces' centre being at the crop's centre (falls to 0 at the crop edge)
+PLACE = "score"         # or "coverage" (boxes only), "centroid" (centre on the weighted mean)
+PART_PAD = 30           # padding around shoulder/hand points, in 0-1000 image units
+FACE_MARGIN = 0.02      # keep faces this fraction of the crop length away from its edges when possible
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- model calls
+
+def api(path, body=None, timeout=600):
+    req = urllib.request.Request(ROUTER + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": "Bearer " + KEY_FILE.read_text().strip()})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def model_status(model):
+    for m in api("/models")["data"]:
+        if m["id"] == model:
+            return m.get("status", {}).get("value")
+    return None
+
+
+def router_busy(model):
+    """True if a model other than ours is loaded and in the middle of a request (someone else is using it)."""
+    for m in api("/models")["data"]:
+        if m["id"] != model and m.get("status", {}).get("value") == "loaded":
+            q = urllib.parse.quote(m["id"], safe="")
+            try:
+                slots = api(f"/slots?model={q}&autoload=false")
+            except Exception:
+                continue
+            if any(s.get("is_processing") for s in slots or []):
+                return True
+    return False
+
+
+def to_data_url(img):
+    img = img.convert("RGB")
+    img.thumbnail((VIEW_PX, VIEW_PX), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def ask(model, img, prompt, schema, max_tokens=1500):
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": to_data_url(img)}},
+            {"type": "text", "text": prompt}]}],
+        "temperature": 0, "top_k": 1, "seed": SEED, "max_tokens": max_tokens,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema}},
+        "chat_template_kwargs": {"enable_thinking": False},
+        # determinism: reusing a cached prompt prefix or speculative (MTP) drafting changes the batch shapes, and
+        # with them the floating-point results, so identical requests could give different boxes
+        "cache_prompt": False, "speculative.n_max": 0, "speculative.n_min": 0,
+    }
+    r = api("/v1/chat/completions", body)
+    return json.loads(r["choices"][0]["message"]["content"])
+
+
+BOX = {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 4, "maxItems": 4}
+ITEMS = lambda n: {"type": "array", "maxItems": n, "items": {
+    "type": "object", "properties": {"what": {"type": "string", "maxLength": 60}, "box": BOX},
+    "required": ["what", "box"]}}
+SUBJECTS_SCHEMA = {
+    "type": "object",
+    "properties": {"primary": ITEMS(4), "secondary": ITEMS(8)},
+    "required": ["primary", "secondary"],
+}
+SUBJECTS_PROMPT = """This is an anime-style illustration that will be cropped into wallpapers of other aspect ratios.
+List what must stay in view as bounding boxes [x1, y1, x2, y2] in coordinates normalised to 0-1000
+(0,0 = top-left, 1000,1000 = bottom-right), each with a short description in "what":
+- primary: each character's visible body (torso, arms, legs and clothing; NOT long hair flowing away from her body),
+  and anything she holds or is directly interacting with.
+- secondary: other notable objects or scenery that make the picture (a pet, food, a wreath, a moon); not plain walls or sky.
+Most important first."""
+
+POINT = {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 2, "maxItems": 2}
+CHAR_SCHEMA = {"type": "object", "properties": {"characters": {"type": "array", "maxItems": 4, "items": {
+    "type": "object", "properties": {"who": {"type": "string", "maxLength": 60}, "face": BOX,
+                   "left_shoulder": POINT, "right_shoulder": POINT,
+                   "hands_visible": {"type": "boolean"}, "left_hand": POINT, "right_hand": POINT},
+    "required": ["who", "face", "left_shoulder", "right_shoulder", "hands_visible", "left_hand", "right_hand"]}}}, "required": ["characters"]}
+CHAR_PROMPT = """Find every character in this anime illustration. For each give two bounding boxes [x1, y1, x2, y2]
+and two points [x, y], in coordinates normalised to 0-1000 (0,0 = top-left, 1000,1000 = bottom-right):
+- face: box tight around the face itself (eyes, nose, mouth, cheeks, chin).
+- left_shoulder, right_shoulder: the point at the outer edge of each shoulder (where the arm meets the torso).
+- hands_visible: whether at least one of her hands is visible.
+- left_hand, right_hand: the centre of each visible hand; for a hand that is hidden or out of frame, repeat the other hand's point
+  (or the face centre if neither is visible)."""
+
+FACES_SCHEMA = {"type": "object", "properties": {"faces": ITEMS(4)}, "required": ["faces"]}
+FACES_PROMPT = """Find every character's face in this anime illustration. For each, give a tight bounding box [x1, y1, x2, y2]
+around the face itself (eyes, nose, mouth, cheeks, chin), in coordinates normalised to 0-1000 (0,0 = top-left, 1000,1000 = bottom-right)."""
+HEAD_SCHEMA = {"type": "object", "properties": {"head": BOX}, "required": ["head"]}
+HEAD_PROMPT = """This is a close-up of an anime character; her face is in the middle. Give one bounding box [x1, y1, x2, y2]
+(0-1000 normalised to this image) around her whole head: from the top of her hair down to her chin, including the hair at both
+sides of her head, her ears or animal ears, and any hat, horns, ribbon or headwear. Exclude long hair hanging below the chin, her neck and body."""
+HEAD_ZOOM = 1.6         # the close-up for the head box spans the face's centre +- this many face sizes
+
+VERIFY_SCHEMA = {
+    "type": "object",
+    "properties": {"face_complete": {"type": "boolean"},
+                   "main_subject_reads_well": {"type": "boolean"},
+                   "reason": {"type": "string", "maxLength": 300},
+                   "accept": {"type": "boolean"}},
+    "required": ["face_complete", "main_subject_reads_well", "reason", "accept"],
+}
+VERIFY_PROMPT = """This is a {kind} crop ({ratio}) of an anime illustration, proposed as a {use} wallpaper.
+Judge it as the crop it is, not against the full picture:
+- face_complete: is every character's face fully inside the frame (not cut by an edge)?
+- main_subject_reads_well: is it still clear what she is doing, with her and what she interacts with mostly in view,
+  rather than an awkward slice (e.g. only a torso, or the action cut away)?
+- accept: would this look good as a wallpaper? Reject if either answer above is no.
+Answer in JSON; reason in one sentence."""
+KIND_TEXT = {"dualwide": ("very wide 32:9", "super-ultrawide monitor"),
+             "ultrawide": ("wide 21:9", "ultrawide monitor"),
+             "vertical": ("tall 9:16", "portrait (vertical) monitor")}
+
+
+# ---------------------------------------------------------------- geometry
+
+def keep_boxes(subjects, keep):
+    """{character: box}: its face (or head) box grown to take in the chosen parts' points (padded)."""
+    parts = set(keep.split("+"))
+    base = "head" if "head" in parts else "face"
+    parts -= {"face", "head"}
+    out = {}
+    for s in subjects:
+        if s["role"] == base:
+            out[s["label"]] = list(s["box"])
+    for s in subjects:
+        if s["role"] in parts and s["label"] in out:
+            b = out[s["label"]]
+            for x, y in s["points"]:
+                b[:] = [min(b[0], max(0, x - PART_PAD)), min(b[1], max(0, y - PART_PAD)),
+                        max(b[2], min(1000, x + PART_PAD)), max(b[3], min(1000, y + PART_PAD))]
+    return out
+
+
+def centroid(boxes, axis):
+    """Weighted mean position (0-1000) of all marked objects along axis, or None."""
+    tw = tp = 0.0
+    for b in boxes:
+        w = CENTROID_WEIGHT.get(b["role"], 0)
+        if "box" in b:
+            pts = [(b["box"][axis] + b["box"][axis + 2]) / 2]
+        else:
+            pts = [pt[axis] for pt in b.get("points", [])]
+        for v in pts:
+            tw += w / len(pts)
+            tp += w / len(pts) * v
+    return tp / tw if tw else None
+
+
+def place(size, boxes, aw, ah, keep="face", mode="coverage"):
+    """Best crop (x, y, w, h) of aspect aw:ah, full-height or full-width, or None if the faces cannot fit.
+
+    Deterministic: scans every offset, keeps all faces inside (with margin if possible), maximises weighted
+    coverage of primary/secondary boxes along the sliding axis, ties broken towards the faces' centre."""
+    W, H = size
+    if W * ah >= H * aw:            # image wider than target: full height, slide x
+        L, N, axis = round(H * aw / ah), W, 0
+    else:                           # image taller than target: full width, slide y
+        L, N, axis = round(W * ah / aw), H, 1
+    L = min(L, N)
+    iv = lambda b: (b[axis] * N / 1000, b[axis + 2] * N / 1000)
+    main = max((b for b in boxes if b["role"] == "face"), default=None,
+               key=lambda b: (b["box"][2] - b["box"][0]) * (b["box"][3] - b["box"][1]))
+    main = main and main["label"]
+    kb = keep_boxes(boxes, keep)
+    faces = [iv(b) for lab, b in kb.items() if lab == main]
+    face_w = {b["label"]: (b["box"][axis + 2] - b["box"][axis]) * N / 1000 for b in boxes if b["role"] == "face"}
+    n_sec = sum(1 for b in boxes if b["role"] == "secondary")
+    others = [(iv(b["box"]), SECONDARY_TOTAL / n_sec if b["role"] == "secondary" else WEIGHT[b["role"]])
+              for b in boxes if b["role"] in WEIGHT]
+    others += [(iv(b["box"]), HEAD_WEIGHT if b["label"] == main else OTHER_HEAD) for b in boxes if b["role"] == "head"]
+    pts = [(p[axis] * N / 1000, POINT_WEIGHT[b["role"]],
+            tuple(v * max(face_w.get(b["label"], 0), 0.02 * N) for v in POINT_RAMP_FW[b["role"]]))
+           for b in boxes if b["role"] in POINT_WEIGHT for p in b.get("points", [])]
+    fc = [((b["box"][axis] + b["box"][axis + 2]) / 2) * N / 1000 for b in boxes if b["role"] == "face" and b["label"] == main]
+    face_c = sum(fc) / len(fc) if fc else None
+    other_faces = [iv(b["box"]) for b in boxes if b["role"] == "face" and b["label"] != main]
+    if not faces:                   # no face found: treat primary subjects as what must stay in
+        faces = [iv for iv, w in others if w == WEIGHT["primary"]][:1]
+    lo_f = min((a for a, _ in faces), default=N / 2)
+    hi_f = max((b for _, b in faces), default=N / 2)
+    if hi_f - lo_f > L:
+        return None
+    centre_f = (lo_f + hi_f) / 2
+    best = None
+    for margin in (FACE_MARGIN * L, 0):
+        lo, hi = hi_f + margin - L, lo_f - margin  # offsets that keep faces inside with this margin
+        lo, hi = max(0, lo), min(N - L, hi)
+        if lo > hi:
+            continue
+        if mode == "centroid":
+            c = centroid(boxes, axis)
+            o = round(min(max((c * N / 1000 if c is not None else centre_f) - L / 2, lo), hi))
+            cov = sum(w * max(0, min(b, o + L) - max(a, o)) / max(1, b - a) for (a, b), w in others)
+            best = ((round(cov, 3), 0), o)
+            break
+        step = max(1, (N - L) // 1000)
+        c = centroid(boxes, axis)
+        c = c * N / 1000 if c is not None else centre_f
+        ramp = POINT_RAMP * L
+        for o in sorted(set(list(range(int(lo + 0.999), int(hi) + 1, step)) + [int(hi)])):
+            vis = [(w, max(0, min(b, o + L) - max(a, o)), max(1, b - a)) for (a, b), w in others]
+            cov = sum(w * v / n for w, v, n in vis)
+            if mode == "score":
+                cov -= sum(SLIVER * max(0, 1 - v / (SLIVER_FRAME * L)) for w, v, n in vis if 0 < v and v / n < 0.6)
+                for a, b in other_faces:
+                    f = max(0, min(b, o + L) - max(a, o)) / max(1, b - a)
+                    cov += OTHER_FACE * (f - 4 * f * (1 - f))
+                for v, w, (lo_d, hi_d) in pts:
+                    d = min(v - o, o + L - v)          # signed distance inside the nearer edge
+                    cov += w * min(1, max(0, (d - lo_d) / (hi_d - lo_d)))
+                if face_c is not None:
+                    pos = (face_c - o) / L             # 0 .. 1 across the crop
+                    cov += FACE_CENTRE * max(0, 1 - abs(pos - 0.5) / 0.5)
+                    cov += FACE_THIRDS * max(0, 1 - min(abs(pos - 1 / 3), abs(pos - 2 / 3)) / THIRDS_BAND)
+                key = (round(cov, 3), -abs(o + L / 2 - c))
+                if DEBUG and o % max(1, (N - L) // 40) < step:
+                    log(f"    offset {o / N:.3f}  score {cov:.2f}")
+            else:
+                key = (round(cov, 3), -abs(o + L / 2 - centre_f))
+            if best is None or key > best[0]:
+                best = (key, o)
+        break
+    if best is None:
+        return None
+    o = best[1]
+    total = sum(w for _, w in others) + (sum(w for _, w, _ in pts) + (FACE_CENTRE + FACE_THIRDS) * (face_c is not None)
+                                         + OTHER_FACE * len(other_faces)
+                                         if mode == "score" else 0)
+    cover = best[0][0] / max(1e-9, total)
+    return ((o, 0, L, H) if axis == 0 else (0, o, W, L)), round(cover, 3)
+
+
+def centred_crop(size, boxes, aw, ah):
+    """Crop of aspect aw:ah centred on the faces (clamped to the image): the starting point of a no-fit XCF."""
+    W, H = size
+    faces = [b["box"] for b in boxes if b["role"] == "face"] or [[0, 0, 1000, 1000]]
+    if W * ah >= H * aw:
+        L = min(W, round(H * aw / ah))
+        c = (min(f[0] for f in faces) + max(f[2] for f in faces)) / 2 * W / 1000
+        return (round(min(max(c - L / 2, 0), W - L)), 0, L, H)
+    L = min(H, round(W * ah / aw))
+    c = (min(f[1] for f in faces) + max(f[3] for f in faces)) / 2 * H / 1000
+    return (0, round(min(max(c - L / 2, 0), H - L)), W, L)
+
+
+# ---------------------------------------------------------------- XCF for re-framing by hand
+
+XCF_SCRIPT = """
+from gi.repository import Gimp, Gio
+import json, os
+a = json.loads(os.environ["HOLO_XCF"])
+img = Gimp.Image.new(a["w"], a["h"], Gimp.ImageBaseType.RGB)
+layer = Gimp.file_load_layer(Gimp.RunMode.NONINTERACTIVE, img, Gio.File.new_for_path(a["src"]))
+img.insert_layer(layer, None, 0)
+layer.set_offsets(-a["x"], -a["y"])
+layer.set_name(a["name"])
+Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, Gio.File.new_for_path(a["dst"]), None)
+img.delete()
+"""
+
+
+def write_xcf(src, dst, w, h, x, y, name):
+    """GIMP project: canvas w x h, the image at src as one layer offset by (-x, -y). Uses headless GIMP 3."""
+    import shutil
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # GIMP picks the format from the extension, so it writes a real .xcf in a scratch directory; that is then
+    # moved in under a *.tmp name (excluded from the Drive sync) and renamed, so the sync never sees half a file.
+    with tempfile.TemporaryDirectory(prefix="holo-xcf-") as work:
+        script, out = Path(work, "make.py"), Path(work, "out.xcf")
+        script.write_text(XCF_SCRIPT)
+        env = dict(os.environ, HOLO_XCF=json.dumps({"src": str(src), "dst": str(out), "w": w, "h": h,
+                                                     "x": x, "y": y, "name": name}))
+        r = subprocess.run(["gimp-console", "-i", "-n", "--batch-interpreter", "python-fu-eval",
+                            "-b", f"exec(open({str(script)!r}).read())", "--quit"],
+                           env=env, capture_output=True, text=True, timeout=900)
+        if not out.exists():
+            raise RuntimeError(f"GIMP did not write {dst}: {(r.stdout + r.stderr).strip()[-400:]}")
+        tmp = dst.with_name("." + dst.name + ".tmp")
+        shutil.move(out, tmp)
+        tmp.replace(dst)
+
+
+# ---------------------------------------------------------------- upscaling
+
+def waifu2x(img, scale, jpeg_source):
+    """Upscale with nunif waifu2x (swin_unet art). Tries the GPU, falls back to the CPU (slow) if it fails."""
+    py, repo = NUNIF / "venv/bin/python", NUNIF / "nunif"
+    if not py.exists() or not (repo / "waifu2x/pretrained_models/swin_unet/art").is_dir():
+        raise SystemExit(f"waifu2x is not set up in {NUNIF} (see the setup notes at the end of {__file__})")
+    method = ("noise_scale" if jpeg_source else "scale") + ("4x" if scale == 4 else "2x")
+    with tempfile.TemporaryDirectory(prefix="holo-w2x-") as tmp:
+        src, dst = Path(tmp, "in.png"), Path(tmp, "out")
+        img.convert("RGB").save(src)
+        base = [str(py), "-m", "waifu2x.cli", "--style", "art", "-m", method, "-n", "0",
+                "--batch-size", "1", "-i", str(src), "-o", str(dst)]
+        env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
+        # the LLM may hold most of the VRAM: try smaller tiles on the GPU before the (much slower) CPU
+        tries = (("0", "256"), ("0", "128"), ("0", "64"), ("-1", "256"))
+        if os.environ.get("HOLO_W2X_CPU"):   # keep off the GPU (e.g. while it is lent to another job)
+            tries = (("-1", "256"),)
+        for gpu, tile in tries:
+            r = subprocess.run(base + ["--gpu", gpu, "--tile-size", tile], cwd=repo, env=env,
+                               capture_output=True, text=True)
+            outs = list(dst.glob("*.png")) if dst.exists() else []
+            if r.returncode == 0 and outs:
+                return Image.open(outs[0]).copy(), method
+            log(f"  waifu2x on {'GPU' if gpu == '0' else 'CPU'} (tile {tile}) failed: {r.stderr.strip()[-200:]}")
+    raise RuntimeError("waifu2x failed")
+
+
+# ---------------------------------------------------------------- main flow
+
+def load_state():
+    try:
+        return json.loads(STATE.read_text())
+    except FileNotFoundError:
+        return {"version": 1, "images": {}}
+
+
+def save_state(state):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True))
+    tmp.replace(STATE)
+
+
+def save_png(img, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name("." + path.name + ".tmp")   # *.tmp is excluded from the Drive sync
+    img.save(tmp, "PNG")
+    tmp.replace(path)
+
+
+def process(path, args, state):
+    log(f"{path.name}")
+    with Image.open(path) as im:
+        im.load()
+        src = im.convert("RGB") if im.mode not in ("RGB", "RGBA") else im.copy()
+    W, H = src.size
+    jpeg = path.suffix.lower() in (".jpg", ".jpeg")
+    # Passes (one task each: combining them in one prompt made every box worse):
+    #   1. faces on the whole image; 2. each face's whole head on a close-up around it;
+    #   3. shoulders and hands per character on the whole image, matched to the nearest face from pass 1;
+    #   4. primary/secondary subjects.
+    saved = state["images"].get(path.name, {}).get("subjects") if args.from_state else None
+    if saved is not None:   # re-place from the boxes the model gave last time: no model calls
+        subjects = saved
+        log("  (boxes from the state file)")
+    else:
+        subjects = detect(args, src, W, H)
+    for s in subjects:
+        log(f"  {s['role']:9} {s.get('box') or s['points']}  {s['label']}")
+    rec = {"model": args.model, "size": [W, H], "subjects": subjects, "targets": {}, "time": int(time.time())}
+    return place_targets(path, args, src, W, H, jpeg, subjects, rec, state["images"].get(path.name, {}))
+
+
+def detect(args, src, W, H):
+    faces = [f["box"] for f in ask(args.model, src, FACES_PROMPT, FACES_SCHEMA)["faces"]
+             if f["box"][2] > f["box"][0] and f["box"][3] > f["box"][1]]
+    chars = ask(args.model, src, CHAR_PROMPT, CHAR_SCHEMA)["characters"]
+    found = ask(args.model, src, SUBJECTS_PROMPT, SUBJECTS_SCHEMA)
+    centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+    subjects = []
+    for i, f in enumerate(faces):
+        who = f"character {i + 1}"
+        (cx, cy), size = centre(f), max((f[2] - f[0]) * W, (f[3] - f[1]) * H) / 1000 * HEAD_ZOOM
+        z = [max(0, cx * W / 1000 - size), max(0, cy * H / 1000 - size),
+             min(W, cx * W / 1000 + size), min(H, cy * H / 1000 + size)]
+        hb = ask(args.model, src.crop(tuple(int(v) for v in z)), HEAD_PROMPT, HEAD_SCHEMA)["head"]
+        hd = [round((z[0] + hb[0] / 1000 * (z[2] - z[0])) / W * 1000), round((z[1] + hb[1] / 1000 * (z[3] - z[1])) / H * 1000),
+              round((z[0] + hb[2] / 1000 * (z[2] - z[0])) / W * 1000), round((z[1] + hb[3] / 1000 * (z[3] - z[1])) / H * 1000)]
+        hd = [min(hd[0], f[0]), min(hd[1], f[1]), max(hd[2], f[2]), max(hd[3], f[3])]   # the head contains the face
+        subjects.append({"role": "face", "label": who, "box": f})
+        subjects.append({"role": "head", "label": who, "box": hd})
+        if chars:   # body parts from the character whose face is nearest this one
+            c = min(chars, key=lambda c: sum((a - b) ** 2 for a, b in zip(centre(c["face"]), (cx, cy))))
+            hands = [c["left_hand"], c["right_hand"]] if c["hands_visible"] else []
+            subjects.append({"role": "hands", "label": who, "points": hands})
+            subjects.append({"role": "shoulders", "label": who, "points": [c["left_shoulder"], c["right_shoulder"]]})
+    subjects += [{"role": role, "label": it["what"], "box": it["box"]} for role in ("primary", "secondary") for it in found[role]]
+    return [x for x in subjects if "box" not in x or (x["box"][2] > x["box"][0] and x["box"][3] > x["box"][1])]
+
+
+def place_targets(path, args, src, W, H, jpeg, subjects, rec, state_rec):
+    crops = {}
+
+    upscaled = {}   # scale -> path of the whole image upscaled by waifu2x (for the XCFs), made once per scale
+    root = Path(args.out) if args.out else HOLO
+    tmpdir = tempfile.TemporaryDirectory(prefix="holo-xcf-")
+
+    def full_image_at(scale):
+        if scale == 1:
+            return path
+        if scale not in upscaled:
+            log(f"  waifu2x {scale}x of the whole image for the XCF")
+            big, _ = waifu2x(src, scale, jpeg)
+            upscaled[scale] = Path(tmpdir.name, f"full-{scale}x.png")
+            big.save(upscaled[scale])
+        return upscaled[scale]
+
+    for name, (aw, ah, mw, mh) in TARGETS.items():
+        if args.targets and name not in args.targets:
+            continue
+        keep = args.keep or KEEP[name]
+        placed = place((W, H), subjects, aw, ah, keep, args.place)
+        for fallback in ("head", "face"):
+            if placed is None and keep != fallback and (fallback == "face" or "head" in keep):
+                log(f"  {name}: {keep} do not fit, keeping the {fallback} only")
+                keep, placed = fallback, place((W, H), subjects, aw, ah, fallback, args.place)
+        if placed is None:
+            log(f"  {name}: skipped, the faces do not fit in a {aw}:{ah} crop")
+            t = {"result": "no-fit"}
+            (x, y, w, h), cover = centred_crop((W, H), subjects, aw, ah), None
+            crop = None
+        else:
+            (x, y, w, h), cover = placed
+            crop = src.crop((x, y, x + w, y + h))
+            t = {"crop": [x, y, w, h], "coverage": cover, "keep": keep}
+        scale = 1
+        while (w * scale < mw or h * scale < mh) and scale < 4:
+            scale *= 2
+
+        if crop is not None and not args.no_verify and not args.from_state:
+            kind, use = KIND_TEXT[name]
+            v = ask(args.model, crop, VERIFY_PROMPT.format(kind=kind, ratio=f"{aw}:{ah}", use=use), VERIFY_SCHEMA, 400)
+            t["verify"] = v
+            if not v["accept"]:
+                log(f"  {name}: rejected by the model ({v['reason']})")
+                t["result"] = "rejected"
+                if args.dry_run:
+                    crop_preview(crop).save(PREVIEW_DIR / f"{path.stem}.{name}.REJECTED.jpg", quality=85)
+                crop = None
+
+        if crop is not None:
+            out_name = path.stem + (f"_waifu2x_art_scale{scale}x" if scale > 1 else "") + ".png"
+            if scale > 1 and args.no_upscale:
+                out_name = path.stem + f"_NEEDS-waifu2x-{scale}x.png"
+            out = root / name / out_name
+            if args.from_state and not args.dry_run and state_rec.get("targets", {}).get(name, {}).get("manual"):
+                log(f"  {name}: placed by hand ({state_rec['targets'][name]['manual']}): leaving it")
+                rec["targets"][name] = state_rec["targets"][name]
+                continue
+            if args.from_state and not args.dry_run and not out.exists():
+                log(f"  {name}: {out.name} is not there (deleted?): not recreating it")
+                rec["targets"][name] = state_rec.get("targets", {}).get(name, t)
+                continue
+            t.update(result="written", file=str(out.relative_to(root)), scale=scale)
+            log(f"  {name}: crop {w}x{h} at ({x},{y}), coverage {cover}" + (f", waifu2x {scale}x" if scale > 1 else "")
+                + f" -> {out}")
+            if args.dry_run:
+                crop_preview(crop).save(PREVIEW_DIR / f"{path.stem}.{name}{args.tag}.jpg", quality=85)
+                t["result"] = "dry-run"
+            else:
+                if scale > 1 and not args.no_upscale:
+                    crop, t["waifu2x"] = waifu2x(crop, scale, jpeg)
+                save_png(crop, out)
+
+        # XCF for re-framing by hand: canvas = output size, the whole (upscaled) image as a layer at the
+        # chosen offset. Also written for rejected and no-fit targets (offset centred on the faces).
+        if args.xcf and not args.dry_run:
+            sx = 1 if args.no_upscale else scale
+            status = {"rejected": ".rejected", "no-fit": ".no-fit"}.get(t["result"], "")
+            xcf = root / XCF_DIR / f"{path.stem}.{name}{status}.xcf"
+            write_xcf(full_image_at(sx), xcf, w * sx, h * sx, x * sx, y * sx,
+                      f"{path.name} ({sx}x) - move to re-frame")
+            t["xcf"] = str(xcf.relative_to(root))
+            log(f"  {name}: XCF {w * sx}x{h * sx} -> {xcf}")
+        rec["targets"][name] = t
+        crops[name] = (x, y, w, h)
+    tmpdir.cleanup()
+    if args.dry_run:
+        PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+        draw_boxes(src, subjects, crops).save(PREVIEW_DIR / f"{path.stem}.boxes.jpg", quality=85)
+    return rec
+
+
+def crop_preview(img):
+    p = img.convert("RGB")
+    p.thumbnail((1600, 1600))
+    return p
+
+
+def draw_boxes(img, subjects, crops={}):
+    from PIL import ImageDraw
+    p = img.convert("RGB")
+    p.thumbnail((1600, 1600))
+    d = ImageDraw.Draw(p)
+    col = {"face": "red", "head": "orange", "shoulders": "magenta", "hands": "yellow", "primary": "lime", "secondary": "cyan"}
+    for s in subjects:
+        for x, y in s.get("points", []):
+            x, y = x * p.width / 1000, y * p.height / 1000
+            d.ellipse([x - 9, y - 9, x + 9, y + 9], outline=col[s["role"]], width=4)
+        if "box" not in s:
+            continue
+        b = [s["box"][i] * (p.width if i % 2 == 0 else p.height) / 1000 for i in range(4)]
+        d.rectangle(b, outline=col[s["role"]], width=4)
+        d.text((b[0] + 6, b[1] + 4), s["label"], fill=col[s["role"]])
+    k = p.width / img.width
+    for name, (x, y, w, h) in crops.items():   # chosen crops, white
+        d.rectangle([x * k, y * k, (x + w) * k - 1, (y + h) * k - 1], outline="white", width=3)
+        d.text((x * k + 8, (y + h) * k - 18), name, fill="white")
+    return p
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("files", nargs="*")
+    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-verify", action="store_true")
+    ap.add_argument("--place", choices=["score", "coverage", "centroid"], default=PLACE,
+                    help="score: boxes + points of interest in frame; coverage: boxes only; centroid: centre on the weighted mean")
+    ap.add_argument("--keep", help="override KEEP for every target, e.g. face, face+hands, face+shoulders+hands")
+    ap.add_argument("--out", help="write into OUT/<target>/ instead of the wallpaper folders, and record no state")
+    ap.add_argument("--targets", type=lambda v: v.split(","), help="only these targets, comma-separated")
+    ap.add_argument("--xcf", action="store_true",
+                    help="also write a GIMP XCF per target: output-size canvas, the whole upscaled image as a movable layer")
+    ap.add_argument("--no-upscale", action="store_true", help="write crops that need waifu2x unscaled, marked in the name")
+    ap.add_argument("--from-state", action="store_true",
+                    help="re-place crops from the boxes saved in the state file (no model calls, no verify)")
+    ap.add_argument("--tag", default="", help="suffix for preview file names (dry run)")
+    ap.add_argument("--mark-existing", action="store_true")
+    ap.add_argument("--settle", type=int, default=60, help="skip files modified less than this many seconds ago")
+    args = ap.parse_args()
+    if args.targets and set(args.targets) - set(TARGETS):
+        ap.error(f"--targets: choose from {','.join(TARGETS)}")
+
+    state = load_state()
+    wide = HOLO / "wide"
+    if args.mark_existing:
+        for p in sorted(wide.iterdir()):
+            if p.suffix.lower() in IMAGE_EXT and p.name not in state["images"]:
+                state["images"][p.name] = {"result": "pre-existing"}
+        save_state(state)
+        log(f"marked {len(state['images'])} images as handled")
+        return
+
+    if args.files:
+        todo = [Path(f) if os.sep in f else wide / f for f in args.files]
+    else:
+        todo = [p for p in sorted(wide.iterdir())
+                if p.suffix.lower() in IMAGE_EXT and not p.name.startswith(".") and p.name not in state["images"]
+                and time.time() - p.stat().st_mtime > args.settle]
+    if not todo:
+        return
+    import fcntl
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(STATE.with_name("lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("another holo-wallpapers run is in progress; leaving it to that one")
+        return
+    if not args.files:   # re-read: the run that held the lock may have handled some of these
+        state = load_state()
+        todo = [p for p in todo if p.name not in state["images"]]
+    if not args.from_state and router_busy(args.model):
+        log("the llama.cpp router is busy with another model; trying again next time")
+        sys.exit(75)  # EX_TEMPFAIL
+    # Leave the GPU as we found it: if our model was not already loaded (e.g. the router was idle, or the GPU
+    # is lent to something else), unload it again when done. A run with nothing new never gets this far.
+    was_loaded = args.from_state or model_status(args.model) == "loaded"
+    try:
+        for p in todo:
+            rec = process(p, args, state)
+            if not args.dry_run and not args.out:
+                if args.targets and p.name in state["images"]:   # partial re-run: keep the other targets' records
+                    old = state["images"][p.name]
+                    old.setdefault("targets", {}).update(rec["targets"])
+                    old.update({k: v for k, v in rec.items() if k != "targets"})
+                    rec = old
+                state["images"][p.name] = rec
+                save_state(state)
+    finally:
+        if not was_loaded:
+            try:
+                api("/models/unload", {"model": args.model}, timeout=60)
+                log(f"unloaded {args.model}")
+            except Exception as e:
+                log(f"could not unload {args.model}: {e}")
+    if args.dry_run:
+        log(f"previews in {PREVIEW_DIR}")
+
+
+if __name__ == "__main__":
+    import urllib.parse
+    main()
+
+# Setup notes (waifu2x):
+#   git clone --depth 1 https://github.com/nagadomi/nunif.git ~/.local/share/holo-wallpapers/nunif
+#   python3 -m venv ~/.local/share/holo-wallpapers/venv
+#   ~/.local/share/holo-wallpapers/venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+#   ~/.local/share/holo-wallpapers/venv/bin/pip install -r ~/.local/share/holo-wallpapers/nunif/requirements.txt
+#   cd ~/.local/share/holo-wallpapers/nunif && ../venv/bin/python -m waifu2x.download_models

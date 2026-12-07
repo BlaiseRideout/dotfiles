@@ -1,0 +1,16 @@
+# Crop new wallpapers in ~/images/wallpapers/holo/wide into dualwide/ultrawide/vertical
+# (scripts/holo-wallpapers: local vision model + waifu2x). Started by holo-wallpapers.path when wide/
+# changes, and hourly by holo-wallpapers.timer as a fallback; a no-op when nothing is new.
+# Logs: journalctl --user -u holo-wallpapers
+[Unit]
+Description=Crop new holo wallpapers for each monitor
+After=llama-serve.service
+
+[Service]
+Type=oneshot
+Nice=10
+# let the Drive sync finish writing before looking (the script also skips files newer than 60 s)
+ExecStartPre=/bin/sleep 90
+ExecStart=%h/scripts/holo-wallpapers
+# 75 = the llama.cpp router was busy with someone else's request: try again next time
+SuccessExitStatus=75

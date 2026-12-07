@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch ~/images/wallpapers/holo/wide for new wallpapers
+
+[Path]
+PathChanged=%h/images/wallpapers/holo/wide
+Unit=holo-wallpapers.service
+
+[Install]
+WantedBy=paths.target

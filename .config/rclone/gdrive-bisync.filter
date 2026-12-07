@@ -1,0 +1,16 @@
+# Filters for ~/scripts/gdrive-sync (rclone bisync), shared by every synced path.
+# After an edit, each path's next run does a --resync by itself.
+- Thumbs.db
+- desktop.ini
+- .DS_Store
+- *.tmp
+- *.part
+- .~lock.*#
+# rebuildable / machine-specific
+- *venv/**
+- **/*venv/**
+- __pycache__/**
+- **/__pycache__/**
+- *.pyc
+- node_modules/**
+- **/node_modules/**

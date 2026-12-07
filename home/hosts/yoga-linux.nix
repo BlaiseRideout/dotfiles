@@ -4,8 +4,8 @@
 # checkout path, ...) would go here as yoga.* options.
 { ... }:
 {
-  imports = [ ../../yoga/nix/module.nix ../csp.nix ../llama-utils.nix ../gdrive-images.nix ];
+  imports = [ ../../yoga/nix/module.nix ../csp.nix ../llama-utils.nix ../gdrive-sync.nix ];
   llama-utils.role = "client";
-  gdrive-images.folders = [ "wallpapers" ];
+  gdrive-sync.paths."images/wallpapers" = { };
   yoga.enable = true;
 }

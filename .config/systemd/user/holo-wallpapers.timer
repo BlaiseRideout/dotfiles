@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly check for new holo wallpapers (fallback for holo-wallpapers.path)
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

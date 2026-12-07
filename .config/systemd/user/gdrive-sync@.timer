@@ -1,5 +1,5 @@
 [Unit]
-Description=Sync ~/images/%i with Google Drive every 10 minutes
+Description=Sync ~/%I with Google Drive every 10 minutes
 
 [Timer]
 OnBootSec=3min
