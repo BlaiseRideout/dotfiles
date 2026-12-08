@@ -47,6 +47,11 @@ local TV   = "desc:Samsung Electric Company SAMSUNG "
 hl.monitor({ output = G95C, mode = "5120x1440@239.76", position = "0x100", scale = 1 })
 hl.monitor({ output = AOC,  mode = "1920x1080@180",    position = "5120x0", scale = 1, transform = 3 })
 
+-- Give the desk outputs their workspaces as Hyprland creates them at login.
+hl.workspace_rule({ workspace = "1", monitor = G95C, default = true })
+hl.workspace_rule({ workspace = "9", monitor = AOC, default = true })
+hl.workspace_rule({ workspace = "10", monitor = TV, default = true })
+
 -- Machine-specific modules. The Lenovo Yoga Book 9i's lives in its own tree, yoga/
 -- (README.md there): the panels' monitor rules, postures, docked layout, lid
 -- handling, the screen reserved for the keyboard, touch mapping, bar lists. It is
@@ -331,17 +336,26 @@ function place_workspaces(keep_view)
     -- Yoga: while the bottom panel is reserved for the keyboard (yoga_set_reserved),
     -- whatever would live on it lives on the top panel instead
     yoga_hook("retarget", target)
+    local previous_target = ws_target
     ws_target = target
 
     local shown, focused = {}, nil
     if keep_view then
         for _, m in ipairs(mons) do
-            if m.active_workspace and not m.focused then
-                table.insert(shown, m.active_workspace.id)
+            local id = m.active_workspace and m.active_workspace.id
+            local preferred
+            for _, n in ipairs({ 1, 9, 10 }) do
+                if target[n].name == m.name then preferred = n; break end
             end
+            -- A newly enabled display can start on a spare workspace. A display
+            -- whose visible workspace is moving away needs a replacement too.
+            if preferred and ((previous_target[preferred] and previous_target[preferred].name ~= m.name)
+                    or (id and target[id] and target[id].name ~= m.name)) then
+                id = preferred
+            end
+            if m.focused then focused = id
+            elseif id then table.insert(shown, id) end
         end
-        local a = hl.get_active_workspace()
-        focused = a and a.id
     end
 
     for i = 1, 10 do
@@ -349,6 +363,8 @@ function place_workspaces(keep_view)
         local t = target[i]
         hl.workspace_rule({
             workspace = tostring(i), monitor = t.name, default_name = workspace_icons[i],
+            default = i == 1 or (i == 9 and t.name ~= target[1].name)
+                or (i == 10 and t.name ~= target[1].name and t.name ~= target[9].name),
         })
         local ws = hl.get_workspace(i)
         if ws then
