@@ -463,8 +463,8 @@ hl.on("monitor.removed", function() place_workspaces(true) end)
 -- A reload clears the workspace rules; put them back
 hl.on("config.reloaded", function() place_workspaces(true) end)
 
--- Previous/next workspace (swayworkspace.sh). The stops are the workspaces that have windows,
--- in number order, and the one you are on. A gap between two of them gets one stop, next to
+-- Previous/next workspace (swayworkspace.sh), within the focused monitor. The stops are the
+-- workspaces on this monitor that have windows, in number order, and the one you are on. A gap between two of them gets one stop, next to
 -- the side you come from, so no workspace in between is lost and none is walked through: with
 -- windows on 1 and 4, "next" goes 1, 2, 4 and "previous" 4, 3, 1. The number keys go anywhere.
 -- "Next" on the last populated workspace opens the next free number rather than wrapping, so
@@ -481,17 +481,20 @@ local function ws_step(delta, move)
     local cur = hl.get_active_workspace()
     local id = (cur and cur.id and cur.id > 0) and cur.id or 1
     local windows = cur and cur.get_windows and #(cur:get_windows() or {}) or 0
-    local pop, taken = {}, {}   -- the workspaces with windows (sorted), every numbered one that exists
+    local home = cur and cur.monitor and cur.monitor.name
+    -- pop: the populated workspaces on this monitor (sorted); taken: every numbered one that
+    -- exists on any monitor. Stepping stays on the focused monitor.
+    local pop, taken = {}, {}
     for _, w in ipairs(hl.get_workspaces() or {}) do
         if w.id and w.id > 0 then
             taken[w.id] = true
-            if w.id ~= id and #(w:get_windows() or {}) > 0 and not yoga_hook("ws_skip", w) then
+            if w.id ~= id and (w.monitor and w.monitor.name) == home
+                    and #(w:get_windows() or {}) > 0 and not yoga_hook("ws_skip", w) then
                 pop[#pop + 1] = w.id
             end
         end
     end
     table.sort(pop)
-    local home = cur and cur.monitor and cur.monitor.name
     local function free(n)
         local t = ws_target[n]
         return n > 0 and not taken[n] and not (t and t.name ~= home)
