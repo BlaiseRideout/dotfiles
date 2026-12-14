@@ -166,10 +166,16 @@ end
 -- Anything else (other desks): its preferred mode, placed to the right
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
 
--- Inkwire's tablet monitor: below the desk monitors, centred, clear of the TV's spot to
--- the right. The host sets the mode (the tablet's own) and keeps it across
--- reloads; only the position is ours.
-hl.monitor({ output = "INKWIRE-1", position = "auto-center-down" })
+-- Inkwire's tablet monitor: flush under the bottom-right of the G95C (5120x1440 at 0x100,
+-- so 5120 - 2200 = 2920 across and 1540 down), keeping the G95C's centred dock clear and
+-- meeting the AOC's left edge at 5120. The host sets the mode and position (`position =
+-- below-right` in ~/.config/inkwire/host.conf) and keeps them across reloads; this matches
+-- it on the desk before the host's rule lands.
+if not yoga then
+    hl.monitor({ output = "INKWIRE-1", position = "2920x1540" })
+else
+    hl.monitor({ output = "INKWIRE-1", position = "auto-center-down" })
+end
 
 -- The TV starts off so the G95C gets its 240Hz mode first (the driver rejects
 -- 240Hz while the TV is lit); tv-autotoggle.sh turns it on through tv_set()
