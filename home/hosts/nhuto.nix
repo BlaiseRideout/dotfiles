@@ -2,7 +2,7 @@
 # nhuto-Mint.nix (Linux Mint) and used as is by the CachyOS install.
 { dotfilesLink, ... }:
 {
-  imports = [ ../noctalia.nix ../llama-utils.nix ../gdrive-sync.nix ../holo-wallpapers.nix ];
+  imports = [ ../noctalia.nix ../llama-utils.nix ../gdrive-sync.nix ../holo-wallpapers.nix ../flatpak-nvidia-sync.nix ];
   llama-utils.role = "server";
   gdrive-sync.paths = {
     "images/OC" = { };

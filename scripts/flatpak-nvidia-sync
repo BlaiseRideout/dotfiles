@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Keep Flatpak's NVIDIA GL/GL32 runtimes in sync with the loaded host kernel driver
+# (/sys/module/nvidia/version). Without the exact versioned runtime, Flatpak apps
+# (e.g. Bottles / Clip Studio Paint) silently fall back to Mesa llvmpipe.
+set -euo pipefail
+
+ver_file=/sys/module/nvidia/version
+[[ -r $ver_file ]] || exit 0
+command -v flatpak >/dev/null 2>&1 || exit 0
+
+host_ver=$(tr '.' '-' < "$ver_file" | tr -d '[:space:]')
+[[ -n $host_ver ]] || exit 0
+
+want=(
+    "org.freedesktop.Platform.GL.nvidia-${host_ver}"
+    "org.freedesktop.Platform.GL32.nvidia-${host_ver}"
+)
+
+installed=$(flatpak --user list --runtime --columns=application 2>/dev/null || true)
+missing=()
+for rt in "${want[@]}"; do
+    if ! grep -qxF "$rt" <<< "$installed"; then
+        missing+=("${rt}/x86_64/1.4")
+    fi
+done
+
+if (( ${#missing[@]} == 0 )); then
+    echo "flatpak-nvidia-sync: user Flatpak NVIDIA ${host_ver} runtimes already installed"
+    exit 0
+fi
+
+# Only attempt install if Flathub is configured as a user remote
+if ! flatpak --user remotes --columns=name 2>/dev/null | grep -qxF flathub; then
+    echo "flatpak-nvidia-sync: no user flathub remote configured; skipping" >&2
+    exit 0
+fi
+
+echo "flatpak-nvidia-sync: installing missing runtimes: ${missing[*]}"
+if flatpak --user install -y --noninteractive flathub "${missing[@]}"; then
+    echo "flatpak-nvidia-sync: installed NVIDIA ${host_ver} runtimes"
+else
+    # Flathub occasionally lags a fresh NVIDIA driver release by a few hours;
+    # log and let the periodic timer retry rather than marking the unit failed.
+    echo "flatpak-nvidia-sync: install failed (Flathub may not have ${host_ver} yet); will retry on next timer tick" >&2
+fi

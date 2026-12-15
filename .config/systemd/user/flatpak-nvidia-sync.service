@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync user Flatpak NVIDIA GL runtimes with host kernel driver
+ConditionPathExists=/sys/module/nvidia/version
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/scripts/flatpak-nvidia-sync
+Nice=10
+IOSchedulingClass=idle
