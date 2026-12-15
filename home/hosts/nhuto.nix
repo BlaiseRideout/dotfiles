@@ -8,6 +8,7 @@
     "images/OC" = { };
     "images/wallpapers" = { };
     "videos/projects".watchQuiet = 120;   # renders write frames continuously
+    "videos/art workshops".watchQuiet = 120;   # downloads are multi-GB; don't upload half of one
   };
 
   xdg.configFile."noctalia/host.toml".source = dotfilesLink ".config/noctalia/hosts/nhuto.toml";

@@ -8,6 +8,9 @@
 - desktop.ini
 - *.tmp
 - *.part
+# colons are not allowed on /mnt/files (fuseblk); bisync aborts on these
+- *:*
+- **/*:*
 # rebuildable / machine-specific
 - *venv/**
 - **/*venv/**
