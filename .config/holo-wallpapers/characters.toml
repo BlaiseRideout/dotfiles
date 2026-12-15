@@ -1,0 +1,96 @@
+# Character priority for holo-wallpapers: when not every face fits in a crop, faces are kept whole in this
+# order, as many as fit together (the first always). Characters not ranked here are kept when it's easy,
+# never at a ranked one's expense. Edits to order and pairs apply on the next run, also to pictures already
+# identified; a new name in [looks] needs the pictures identified again (holo-wallpapers --identify FILE...).
+
+order = ["Mori Calliope", "Ninomae Ina'nis", "Ceres Fauna", "Nanashi Mumei", "Nekomata Okayu", "Oozora Subaru"]
+
+# When the first is in the picture, these rank right after her (whether or not they are in `order`).
+[pairs]
+"Mori Calliope" = ["Takanashi Kiara"]
+"Ceres Fauna" = ["Nanashi Mumei"]
+"Nekomata Okayu" = ["Inugami Korone"]
+
+# How the vision model recognises each one. "always": traits she has in every picture (hair colour family,
+# eyes, ears, horns); "often": outfits and accessories that vary between artists. Written from the well-tagged
+# pictures in holo/wide (Konachan character tags) and hololive.wiki. Colours drift with art style and lighting,
+# and the prompt says so. Listing a character here only helps tell faces apart; her rank comes from order/pairs.
+[looks."Mori Calliope"]
+always = "long straight pink hair with blunt bangs, red or crimson eyes"
+often = "black veil or hood, small black tiara-like crown, skull, scythe, black and dark grey gothic clothes"
+
+[looks."Ninomae Ina'nis"]
+always = "long dark purple to near-black hair whose ends and sidelocks fade to orange, blue-violet eyes, pointed ears, two small flat fin-like flaps on top of her head"
+often = "golden halo ring, orange zigzag headband, purple tentacles, black gloves, dark purple dress with geometric pattern, book"
+
+[looks."Ceres Fauna"]
+always = "long wavy light green hair (can look pale mint or yellow-green), golden yellow eyes, small branch-like kirin horns (not antlers) with leaves"
+often = "flowers in her hair, hair covering one eye, white and green dress, butterflies, apples, plants"
+
+[looks."Nanashi Mumei"]
+always = "light brown hair (can look blonde or beige in warm light), brown or amber eyes, a feather in her hair"
+often = "ponytail, hairclip, brown cloak with hood, white shirt, owl motifs, lantern"
+
+[looks."Nekomata Okayu"]
+always = "short to shoulder-length lavender hair (can look grey-purple), purple cat ears, purple eyes, purple cat tail"
+often = "ahoge, black hairband, gold bell collar, black hoodie with purple accents, sailor-style top, rice ball (onigiri) motifs"
+
+[looks."Oozora Subaru"]
+always = "short black bob hair (can look dark brown), light blue or teal eyes, no animal ears"
+often = "baseball cap, sailor uniform, sporty outfit, whistle, duck motifs"
+
+[looks."Takanashi Kiara"]
+always = "long orange hair with teal or green streaks and tips, purple eyes"
+often = "hat with a feather, phoenix or bird motifs, flames, orange and teal outfit"
+
+[looks."Inugami Korone"]
+always = "brown hair with two thin braids, floppy brown dog ears, orange or amber eyes, dog tail"
+often = "bone-shaped hairclips, collar or choker, yellow jacket, white dress"
+
+[looks."Himemori Luna"]
+always = "long light pink hair, one pink and one green eye (heterochromia)"
+often = "small crown, frilly pink princess dress, candy and baby bottle motifs, moon accessories"
+
+[looks."Gawr Gura"]
+always = "white or silver hair with light blue streaks, blue eyes, sharp shark teeth"
+often = "small side ponytails, blue shark hoodie with teeth, shark plush"
+
+[looks."Minato Aqua"]
+always = "magenta-pink hair with light blue streaks, pink-purple eyes"
+often = "twin tails or braids, maid headdress, navy and white maid outfit, anchor motifs, blue ribbons"
+
+[looks."Uruha Rushia"]
+always = "long mint green or teal hair, or pink hair in her other common design; red or pink eyes"
+often = "butterflies, twin tails or side tails tied with black frilly ribbons, black frilly gothic dress, glasses, ghostly green glow"
+
+[looks."Nakiri Ayame"]
+always = "long white or silver hair with a red streak, red eyes, two small red oni horns"
+often = "red oni mask on the side of her head, bell, kimono, katana"
+
+[looks."Murasaki Shion"]
+always = "silver to lavender hair, golden yellow eyes"
+often = "large black witch hat, side bun, black robe or cape, purple accents, star motifs"
+
+[looks."Sakura Miko"]
+always = "salmon-pink hair, green eyes"
+often = "x-shaped hairclip, bell, ahoge, cherry blossoms, red and white shrine maiden outfit"
+
+[looks."Yukihana Lamy"]
+always = "long light blue hair, golden yellow eyes, pointed elf ears"
+often = "snowflake hair ornament, white and blue fur-trimmed coat, small snowman daifuku mascot"
+
+[looks."Shirakami Fubuki"]
+always = "long white hair, white fox ears, green or blue-green eyes, white fox tail"
+often = "single braid at the side, ahoge, white and blue outfit"
+
+[looks."Sakamata Chloe"]
+always = "silver-grey hair with a black streak, red eyes"
+often = "x-shaped hairclip, black cap with orca fins, red plaid, black fingerless gloves"
+
+[looks."Usada Pekora"]
+always = "light blue and white hair in two long braided twin tails, white rabbit ears, red or orange eyes"
+often = "carrot accessories, white and blue outfit"
+
+[looks."Hakos Baelz"]
+always = "red hair with a white and black streak, round mouse ears, blue eyes"
+often = "spiked collar, dice, cheese, red and white outfit"

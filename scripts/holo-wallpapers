@@ -5,7 +5,8 @@ For each new image in wide/:
   1. A local vision model (llama.cpp router, 127.0.0.1:9931) marks each character's face, whole head (on a
      close-up around the face), hands and shoulders, plus the primary and secondary subjects.
   2. For each target aspect the crop is full-height (or full-width) and slid along the other axis. The main
-     character's face (largest) must stay inside; among those offsets it picks the best score: her whole head,
+     character's face must stay inside (the highest ranked in characters.toml, else the largest), and the
+     next ranked ones' too while they fit; among those offsets it picks the best score: her whole head,
      hands and shoulders in frame, the subjects' share in frame, her face near the centre, and no thin slivers
      of cut-off objects (weights under "placement" below; HOLO_DEBUG=1 prints the score curve).
   3. If no offset keeps the face in, the target is skipped. Otherwise the model looks at the crop itself
@@ -27,13 +28,15 @@ Usage:
   --model ID                         vision model id on the router (default below)
   --no-verify                        skip the model's look at each crop (geometry only)
   --from-state                       re-place from the boxes saved last time (no model; for tuning weights)
+  --identify                         like --from-state, but first name the characters again (after editing
+                                     ~/.config/holo-wallpapers/characters.toml: who is kept when not all fit)
   --xcf                              also write xcf/<name>.<target>.xcf to re-frame by hand in GIMP (also for
                                      rejected and no-fit targets)
   --out DIR --targets a,b --no-upscale   review mode: write candidates to DIR/<target>/, record nothing
   --place score|coverage|centroid             how the crop is positioned (default: PLACE below)
   --keep head|face[+shoulders][+hands]  what must stay in frame for every target (default: KEEP below)
 """
-import argparse, base64, io, json, os, subprocess, sys, tempfile, time, urllib.request
+import argparse, base64, io, json, os, re, subprocess, sys, tempfile, time, tomllib, urllib.parse, urllib.request
 from pathlib import Path
 from PIL import Image
 
@@ -44,6 +47,9 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "
 ROUTER = "http://127.0.0.1:9931"
 KEY_FILE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "llama-serve/api-key"
 MODEL = "local/Qwen3.5-9B-official-Q4_K_M"
+CHARACTERS_FILE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "holo-wallpapers/characters.toml"
+KONACHAN = "https://konachan.com"   # "Konachan.com - <id>..." files: the post's character tags say who is in it
+TAG_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "holo-wallpapers/konachan-tag-types.json"
 NUNIF = Path.home() / ".local/share/holo-wallpapers"   # nunif checkout + venv (see setup in the README block below)
 PREVIEW_DIR = Path("/tmp/holo-wallpapers")
 XCF_DIR = "xcf"         # --xcf writes <holo>/xcf/<name>.<target>.xcf (outside the folders Noctalia reads)
@@ -80,10 +86,11 @@ POINT_RAMP = 0.03       # fraction of the crop length
 POINT_RAMP_FW = {"hands": (0.0, 0.35), "shoulders": (-0.3, 0.15)}
 SLIVER = 0.3            # fixed penalty for any box cut to a thin strip (looks bad whatever it is): part of it in frame, but that part
 SLIVER_FRAME = 0.12     # under this fraction of the crop (full penalty near 0, none at this width or when 60%+ is in)
-HEAD_WEIGHT = 5.0       # the main character's whole head (hair, ears, headwear): soft, but outweighs any one subject
+HEAD_WEIGHT = 5.0       # kept characters' whole heads (hair, ears, headwear): soft, but outweighs any one subject
+CHEST = 3.0             # main character's chest: +CHEST when fully in frame, penalised when the edge cuts through it
 OTHER_FACE = 4.0        # other characters' faces: +OTHER_FACE when fully in frame; a partly cut face is
                         # penalised (worst around half visible), so a face is either kept whole or left out
-OTHER_HEAD = 3.0        # other characters' heads (only the main character, the largest face, is kept by force)
+OTHER_HEAD = 3.0        # other characters' heads (not kept by force: see ranked_characters)
 FACE_THIRDS = 0.6       # bonus for the face on a rule-of-thirds line (falls to 0 at THIRDS_BAND of the crop away)
 THIRDS_BAND = 0.08
 FACE_CENTRE = 2.0       # bonus for the faces' centre being at the crop's centre (falls to 0 at the crop edge)
@@ -173,24 +180,47 @@ Most important first."""
 POINT = {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 2, "maxItems": 2}
 CHAR_SCHEMA = {"type": "object", "properties": {"characters": {"type": "array", "maxItems": 4, "items": {
     "type": "object", "properties": {"who": {"type": "string", "maxLength": 60}, "face": BOX,
-                   "left_shoulder": POINT, "right_shoulder": POINT,
+                   "left_shoulder": POINT, "right_shoulder": POINT, "chest": BOX,
                    "hands_visible": {"type": "boolean"}, "left_hand": POINT, "right_hand": POINT},
-    "required": ["who", "face", "left_shoulder", "right_shoulder", "hands_visible", "left_hand", "right_hand"]}}}, "required": ["characters"]}
+    "required": ["who", "face", "left_shoulder", "right_shoulder", "chest", "hands_visible", "left_hand", "right_hand"]}}}, "required": ["characters"]}
 CHAR_PROMPT = """Find every character in this anime illustration. For each give two bounding boxes [x1, y1, x2, y2]
 and two points [x, y], in coordinates normalised to 0-1000 (0,0 = top-left, 1000,1000 = bottom-right):
 - face: box tight around the face itself (eyes, nose, mouth, cheeks, chin).
 - left_shoulder, right_shoulder: the point at the outer edge of each shoulder (where the arm meets the torso).
+- chest: box around her chest and bust, from the collarbone to just below the breasts, whatever her pose or rotation.
 - hands_visible: whether at least one of her hands is visible.
 - left_hand, right_hand: the centre of each visible hand; for a hand that is hidden or out of frame, repeat the other hand's point
   (or the face centre if neither is visible)."""
 
 FACES_SCHEMA = {"type": "object", "properties": {"faces": ITEMS(4)}, "required": ["faces"]}
 FACES_PROMPT = """Find every character's face in this anime illustration. For each, give a tight bounding box [x1, y1, x2, y2]
-around the face itself (eyes, nose, mouth, cheeks, chin), in coordinates normalised to 0-1000 (0,0 = top-left, 1000,1000 = bottom-right)."""
+around the face itself (eyes, nose, mouth, cheeks, chin), in coordinates normalised to 0-1000 (0,0 = top-left, 1000,1000 = bottom-right).
+Only the faces of the characters themselves: not faces on plush toys, dolls, mascots, pillows, clothing, posters or other pictures in the scene."""
 HEAD_SCHEMA = {"type": "object", "properties": {"head": BOX}, "required": ["head"]}
 HEAD_PROMPT = """This is a close-up of an anime character; her face is in the middle. Give one bounding box [x1, y1, x2, y2]
 (0-1000 normalised to this image) around her whole head: from the top of her hair down to her chin, including the hair at both
 sides of her head, her ears or animal ears, and any hat, horns, ribbon or headwear. Exclude long hair hanging below the chin, her neck and body."""
+# Asked about the whole picture with every face listed: on a close-up of one face the model calls everything a character
+# (or, worded the other way, everything an object). The answer depends on the order the faces are listed, so they are
+# listed largest first, the order that worked on the test pictures.
+FACE_KIND_SCHEMA = lambda n: {"type": "object", "properties": {"faces": {"type": "array", "minItems": n, "maxItems": n,
+    "items": {"type": "object", "properties": {"what_it_is": {"type": "string", "maxLength": 80},
+                                               "kind": {"type": "string", "enum": ["character", "object"]}},
+              "required": ["what_it_is", "kind"]}}}, "required": ["faces"]}
+FACE_KIND_PROMPT = """Faces were detected at these boxes (0-1000 coordinates): {faces}.
+For each, say whether it is a real character in the scene or the face of an object (plush toy, doll, mask, print, picture)."""
+IDENTIFY_PROMPT = """These characters may appear in this anime illustration ("always": traits she has in every picture;
+"often": outfits and accessories she may or may not be wearing in this one):
+{characters}
+Faces were detected at these boxes (0-1000 coordinates): {faces}.
+For each face, describe her hair, eyes, ears or horns in "looks", then give the name of the listed character she is closest to.
+Judge mainly by the "always" traits; a partial match is enough, and missing "often" items mean nothing, since artists
+change outfits. Colours shift with art style and lighting (brown hair can look blonde in warm light, lavender can look grey
+or pink), so compare colour families, not exact shades. Answer "other" only if she clearly matches none of them."""
+IDENTIFY_SCHEMA = lambda n, names: {"type": "object", "properties": {"faces": {"type": "array", "minItems": n, "maxItems": n,
+    "items": {"type": "object", "properties": {"looks": {"type": "string", "maxLength": 80},
+                                               "name": {"type": "string", "enum": names + ["other"]}},
+              "required": ["looks", "name"]}}}, "required": ["faces"]}
 HEAD_ZOOM = 1.6         # the close-up for the head box spans the face's centre +- this many face sizes
 
 VERIFY_SCHEMA = {
@@ -211,6 +241,107 @@ Answer in JSON; reason in one sentence."""
 KIND_TEXT = {"dualwide": ("very wide 32:9", "super-ultrawide monitor"),
              "ultrawide": ("wide 21:9", "ultrawide monitor"),
              "vertical": ("tall 9:16", "portrait (vertical) monitor")}
+
+
+# ---------------------------------------------------------------- characters
+
+_config = None
+def char_config():
+    """characters.toml: {"order": [names], "pairs": {lead: [names]}, "looks": {name: text}} (empty without the file)."""
+    global _config
+    if _config is None:
+        try:
+            _config = tomllib.loads(CHARACTERS_FILE.read_text())
+        except FileNotFoundError:
+            _config = {}
+        _config = {k: _config.get(k, d) for k, d in (("order", []), ("pairs", {}), ("looks", {}))}
+    return _config
+
+
+def characters():
+    """[(name, looks text for the prompt)] the model can tell apart. A look is a string (always) or a table
+    {always = "...", often = "..."}."""
+    def text(l):
+        if isinstance(l, str):
+            return f"always {l}"
+        return "; ".join(f"{k} {l[k]}" for k in ("always", "often") if l.get(k))
+    return [(n, text(l)) for n, l in char_config()["looks"].items()]
+
+
+def ranking(present):
+    """The present named characters in keeping order: `order`, each lead followed by her present pair partners."""
+    cfg, out = char_config(), []
+    def add(n):
+        if n in present and n not in out:
+            out.append(n)
+            for p in cfg["pairs"].get(n, []):
+                add(p)
+    for n in cfg["order"]:
+        add(n)
+    return out
+
+
+def konachan_get(path):
+    req = urllib.request.Request(KONACHAN + path, headers={"User-Agent": "holo-wallpapers/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
+
+
+def konachan_characters(filename):
+    """Names of the characters tagged on the Konachan post this file came from, or None (not from Konachan,
+    or the site could not be reached). Names in characters.toml are used as written there; others as
+    "Himemori Luna" from himemori_luna. Tag types are cached: each tag is looked up once, ever."""
+    m = re.match(r"Konachan\.com - (\d+)", filename)
+    if not m:
+        return None
+    try:
+        posts = konachan_get(f"/post.json?tags=id:{m[1]}")
+        if not posts:
+            return None
+        cache = json.loads(TAG_CACHE.read_text()) if TAG_CACHE.exists() else {}
+        found = []
+        for tag in posts[0]["tags"].split():
+            if tag not in cache:
+                hits = konachan_get(f"/tag.json?limit=20&name={urllib.parse.quote(tag)}")
+                cache[tag] = next((h["type"] for h in hits if h["name"] == tag), -1)
+                TAG_CACHE.parent.mkdir(parents=True, exist_ok=True)
+                TAG_CACHE.write_text(json.dumps(cache, indent=0, sort_keys=True))
+                time.sleep(0.3)
+            if cache[tag] == 4:     # 4 = character
+                found.append(tag)
+    except Exception as e:
+        log(f"  konachan tags unavailable: {e}")
+        return None
+    mine = {n.lower().replace(" ", "_"): n for n, _ in characters()} | \
+           {n.lower().replace(" ", "_"): n for n in char_config()["order"]}
+    return [mine.get(t) or " ".join(w[:1].upper() + w[1:] for w in t.split("_")) for t in found]
+
+
+def identify(model, src, faces, present=None):
+    """Name or None for each face box; asked only when there is a choice to make. The candidates are the
+    characters tagged on the picture (present) when known, else everyone with looks in characters.toml."""
+    looks = dict(characters())
+    chars = [(n, looks.get(n, "")) for n in present] if present is not None else list(looks.items())
+    if len(faces) < 2 or not chars:
+        return [None] * len(faces)
+    listed = "; ".join(f"face {i + 1}: {f}" for i, f in enumerate(faces))
+    names = [n for n, _ in chars]
+    out = ask(model, src, IDENTIFY_PROMPT.format(characters="\n".join(f"- {n}" + (f": {l}" if l else "") for n, l in chars),
+                                                 faces=listed),
+              IDENTIFY_SCHEMA(len(faces), names))["faces"]
+    log(f"  identified: {[(o['name'], o['looks']) for o in out]}")
+    return [o["name"] if o["name"] in names else None for o in out]
+
+
+def ranked_characters(boxes):
+    """Labels of the characters to keep, most important first: the ranked named ones (see ranking), or else
+    just the largest face. The first is the main character, kept whole whatever it costs."""
+    faces = [b for b in boxes if b["role"] == "face"]
+    order = ranking({b.get("name") for b in faces} - {None})
+    ranked = sorted((b for b in faces if b.get("name") in order), key=lambda b: order.index(b["name"]))
+    if not ranked and faces:
+        ranked = [max(faces, key=lambda b: (b["box"][2] - b["box"][0]) * (b["box"][3] - b["box"][1]))]
+    return [b["label"] for b in ranked]
 
 
 # ---------------------------------------------------------------- geometry
@@ -260,22 +391,30 @@ def place(size, boxes, aw, ah, keep="face", mode="coverage"):
         L, N, axis = round(W * ah / aw), H, 1
     L = min(L, N)
     iv = lambda b: (b[axis] * N / 1000, b[axis + 2] * N / 1000)
-    main = max((b for b in boxes if b["role"] == "face"), default=None,
-               key=lambda b: (b["box"][2] - b["box"][0]) * (b["box"][3] - b["box"][1]))
-    main = main and main["label"]
+    ranked = ranked_characters(boxes)
+    main = ranked[0] if ranked else None
     kb = keep_boxes(boxes, keep)
-    faces = [iv(b) for lab, b in kb.items() if lab == main]
+    kept = ranked[:1]       # then the next ranked ones, in order, while they all still fit together
+    for lab in ranked[1:]:
+        span = [iv(kb[x]) for x in kept + [lab] if x in kb]
+        if max(b for _, b in span) - min(a for a, _ in span) > L:
+            break
+        kept.append(lab)
+    faces = [iv(b) for lab, b in kb.items() if lab in kept]
     face_w = {b["label"]: (b["box"][axis + 2] - b["box"][axis]) * N / 1000 for b in boxes if b["role"] == "face"}
     n_sec = sum(1 for b in boxes if b["role"] == "secondary")
     others = [(iv(b["box"]), SECONDARY_TOTAL / n_sec if b["role"] == "secondary" else WEIGHT[b["role"]])
               for b in boxes if b["role"] in WEIGHT]
-    others += [(iv(b["box"]), HEAD_WEIGHT if b["label"] == main else OTHER_HEAD) for b in boxes if b["role"] == "head"]
+    others += [(iv(b["box"]), HEAD_WEIGHT if b["label"] in kept else OTHER_HEAD) for b in boxes if b["role"] == "head"]
     pts = [(p[axis] * N / 1000, POINT_WEIGHT[b["role"]],
             tuple(v * max(face_w.get(b["label"], 0), 0.02 * N) for v in POINT_RAMP_FW[b["role"]]))
            for b in boxes if b["role"] in POINT_WEIGHT for p in b.get("points", [])]
-    fc = [((b["box"][axis] + b["box"][axis + 2]) / 2) * N / 1000 for b in boxes if b["role"] == "face" and b["label"] == main]
+    fc = [((b["box"][axis] + b["box"][axis + 2]) / 2) * N / 1000 for b in boxes if b["role"] == "face" and b["label"] in kept]
     face_c = sum(fc) / len(fc) if fc else None
-    other_faces = [iv(b["box"]) for b in boxes if b["role"] == "face" and b["label"] != main]
+    other_faces = [iv(b["box"]) for b in boxes if b["role"] == "face" and b["label"] not in kept]
+    # whole-or-nothing boxes: (interval, weight); a partial cut scores below leaving it out
+    wholes = [(f, OTHER_FACE) for f in other_faces] + \
+             [(iv(b["box"]), CHEST) for b in boxes if b["role"] == "chest" and b["label"] == main]
     if not faces:                   # no face found: treat primary subjects as what must stay in
         faces = [iv for iv, w in others if w == WEIGHT["primary"]][:1]
     lo_f = min((a for a, _ in faces), default=N / 2)
@@ -304,9 +443,9 @@ def place(size, boxes, aw, ah, keep="face", mode="coverage"):
             cov = sum(w * v / n for w, v, n in vis)
             if mode == "score":
                 cov -= sum(SLIVER * max(0, 1 - v / (SLIVER_FRAME * L)) for w, v, n in vis if 0 < v and v / n < 0.6)
-                for a, b in other_faces:
+                for (a, b), w in wholes:
                     f = max(0, min(b, o + L) - max(a, o)) / max(1, b - a)
-                    cov += OTHER_FACE * (f - 4 * f * (1 - f))
+                    cov += w * (f - 4 * f * (1 - f))
                 for v, w, (lo_d, hi_d) in pts:
                     d = min(v - o, o + L - v)          # signed distance inside the nearer edge
                     cov += w * min(1, max(0, (d - lo_d) / (hi_d - lo_d)))
@@ -326,7 +465,7 @@ def place(size, boxes, aw, ah, keep="face", mode="coverage"):
         return None
     o = best[1]
     total = sum(w for _, w in others) + (sum(w for _, w, _ in pts) + (FACE_CENTRE + FACE_THIRDS) * (face_c is not None)
-                                         + OTHER_FACE * len(other_faces)
+                                         + sum(w for _, w in wholes)
                                          if mode == "score" else 0)
     cover = best[0][0] / max(1e-9, total)
     return ((o, 0, L, H) if axis == 0 else (0, o, W, L)), round(cover, 3)
@@ -444,41 +583,65 @@ def process(path, args, state):
     #   1. faces on the whole image; 2. each face's whole head on a close-up around it;
     #   3. shoulders and hands per character on the whole image, matched to the nearest face from pass 1;
     #   4. primary/secondary subjects.
-    saved = state["images"].get(path.name, {}).get("subjects") if args.from_state else None
+    old = state["images"].get(path.name, {})
+    saved = old.get("subjects") if args.from_state else None
+    present = old["characters"] if "characters" in old and not args.identify else konachan_characters(path.name)
+    if present is not None:
+        log(f"  tagged characters: {present}")
     if saved is not None:   # re-place from the boxes the model gave last time: no model calls
-        subjects = saved
+        subjects = saved    # ... except naming the characters, for records from before characters.toml
         log("  (boxes from the state file)")
+        faces = [s for s in subjects if s["role"] == "face"]
+        if args.identify or any("name" not in f for f in faces):
+            faces.sort(key=lambda f: -(f["box"][2] - f["box"][0]) * (f["box"][3] - f["box"][1]))
+            for f, n in zip(faces, identify(args.model, src, [f["box"] for f in faces], present)):
+                f["name"] = n
     else:
-        subjects = detect(args, src, W, H)
+        subjects = detect(args, src, W, H, present)
     for s in subjects:
-        log(f"  {s['role']:9} {s.get('box') or s['points']}  {s['label']}")
+        log(f"  {s['role']:9} {s.get('box') or s['points']}  {s['label']}" + (f" ({s['name']})" if s.get("name") else ""))
     rec = {"model": args.model, "size": [W, H], "subjects": subjects, "targets": {}, "time": int(time.time())}
-    return place_targets(path, args, src, W, H, jpeg, subjects, rec, state["images"].get(path.name, {}))
+    if present is not None:
+        rec["characters"] = present
+    return place_targets(path, args, src, W, H, jpeg, subjects, rec, old)
 
 
-def detect(args, src, W, H):
+def detect(args, src, W, H, present=None):
     faces = [f["box"] for f in ask(args.model, src, FACES_PROMPT, FACES_SCHEMA)["faces"]
              if f["box"][2] > f["box"][0] and f["box"][3] > f["box"][1]]
+    def zoom(f):    # close-up around a face, in pixels
+        (cx, cy), size = centre(f), max((f[2] - f[0]) * W, (f[3] - f[1]) * H) / 1000 * HEAD_ZOOM
+        return [max(0, cx * W / 1000 - size), max(0, cy * H / 1000 - size),
+                min(W, cx * W / 1000 + size), min(H, cy * H / 1000 + size)]
+    centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+    if len(faces) > 1:  # drop faces of plush toys, dolls, masks and pictures (never every face)
+        faces.sort(key=lambda f: -(f[2] - f[0]) * (f[3] - f[1]))
+        listed = "; ".join(f"face {i + 1}: {f}" for i, f in enumerate(faces))
+        kinds = [k["kind"] for k in ask(args.model, src, FACE_KIND_PROMPT.format(faces=listed),
+                                         FACE_KIND_SCHEMA(len(faces)))["faces"]]
+        log(f"  face kinds: {kinds}")
+        faces = [f for f, k in zip(faces, kinds) if k == "character"] or faces
+    names = identify(args.model, src, faces, present)
     chars = ask(args.model, src, CHAR_PROMPT, CHAR_SCHEMA)["characters"]
     found = ask(args.model, src, SUBJECTS_PROMPT, SUBJECTS_SCHEMA)
-    centre = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
     subjects = []
     for i, f in enumerate(faces):
         who = f"character {i + 1}"
-        (cx, cy), size = centre(f), max((f[2] - f[0]) * W, (f[3] - f[1]) * H) / 1000 * HEAD_ZOOM
-        z = [max(0, cx * W / 1000 - size), max(0, cy * H / 1000 - size),
-             min(W, cx * W / 1000 + size), min(H, cy * H / 1000 + size)]
+        (cx, cy), z = centre(f), zoom(f)
         hb = ask(args.model, src.crop(tuple(int(v) for v in z)), HEAD_PROMPT, HEAD_SCHEMA)["head"]
         hd = [round((z[0] + hb[0] / 1000 * (z[2] - z[0])) / W * 1000), round((z[1] + hb[1] / 1000 * (z[3] - z[1])) / H * 1000),
               round((z[0] + hb[2] / 1000 * (z[2] - z[0])) / W * 1000), round((z[1] + hb[3] / 1000 * (z[3] - z[1])) / H * 1000)]
         hd = [min(hd[0], f[0]), min(hd[1], f[1]), max(hd[2], f[2]), max(hd[3], f[3])]   # the head contains the face
-        subjects.append({"role": "face", "label": who, "box": f})
+        subjects.append({"role": "face", "label": who, "box": f, "name": names[i]})
         subjects.append({"role": "head", "label": who, "box": hd})
         if chars:   # body parts from the character whose face is nearest this one
             c = min(chars, key=lambda c: sum((a - b) ** 2 for a, b in zip(centre(c["face"]), (cx, cy))))
             hands = [c["left_hand"], c["right_hand"]] if c["hands_visible"] else []
             subjects.append({"role": "hands", "label": who, "points": hands})
             subjects.append({"role": "shoulders", "label": who, "points": [c["left_shoulder"], c["right_shoulder"]]})
+            ch = c["chest"]
+            if ch[2] > ch[0] and ch[3] > ch[1]:
+                subjects.append({"role": "chest", "label": who, "box": ch})
     subjects += [{"role": role, "label": it["what"], "box": it["box"]} for role in ("primary", "secondary") for it in found[role]]
     return [x for x in subjects if "box" not in x or (x["box"][2] > x["box"][0] and x["box"][3] > x["box"][1])]
 
@@ -587,7 +750,7 @@ def draw_boxes(img, subjects, crops={}):
     p = img.convert("RGB")
     p.thumbnail((1600, 1600))
     d = ImageDraw.Draw(p)
-    col = {"face": "red", "head": "orange", "shoulders": "magenta", "hands": "yellow", "primary": "lime", "secondary": "cyan"}
+    col = {"face": "red", "head": "orange", "chest": "pink", "shoulders": "magenta", "hands": "yellow", "primary": "lime", "secondary": "cyan"}
     for s in subjects:
         for x, y in s.get("points", []):
             x, y = x * p.width / 1000, y * p.height / 1000
@@ -620,10 +783,13 @@ def main():
     ap.add_argument("--no-upscale", action="store_true", help="write crops that need waifu2x unscaled, marked in the name")
     ap.add_argument("--from-state", action="store_true",
                     help="re-place crops from the boxes saved in the state file (no model calls, no verify)")
+    ap.add_argument("--identify", action="store_true",
+                    help="name the characters again (characters.toml changed), then re-place as --from-state does")
     ap.add_argument("--tag", default="", help="suffix for preview file names (dry run)")
     ap.add_argument("--mark-existing", action="store_true")
     ap.add_argument("--settle", type=int, default=60, help="skip files modified less than this many seconds ago")
     args = ap.parse_args()
+    args.from_state |= args.identify
     if args.targets and set(args.targets) - set(TARGETS):
         ap.error(f"--targets: choose from {','.join(TARGETS)}")
 
@@ -661,7 +827,12 @@ def main():
         sys.exit(75)  # EX_TEMPFAIL
     # Leave the GPU as we found it: if our model was not already loaded (e.g. the router was idle, or the GPU
     # is lent to something else), unload it again when done. A run with nothing new never gets this far.
-    was_loaded = args.from_state or model_status(args.model) == "loaded"
+    # (--from-state only needs the model to name the characters of records from before characters.toml)
+    try:
+        was_loaded = model_status(args.model) == "loaded"
+    except Exception:
+        was_loaded = True   # router unreachable: nothing to unload
+
     try:
         for p in todo:
             rec = process(p, args, state)

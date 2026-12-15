@@ -13,5 +13,7 @@ in {
     "systemd/user/holo-wallpapers.timer".source = unit "holo-wallpapers.timer";
     "systemd/user/paths.target.wants/holo-wallpapers.path".source = unit "holo-wallpapers.path";
     "systemd/user/timers.target.wants/holo-wallpapers.timer".source = unit "holo-wallpapers.timer";
+    # character priority (who is kept whole when not everyone fits); edits apply on the next run
+    "holo-wallpapers/characters.toml".source = dotfilesLink ".config/holo-wallpapers/characters.toml";
   };
 }
