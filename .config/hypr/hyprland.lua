@@ -1270,3 +1270,12 @@ hl.bind("switch:off:Lid Switch", function() lid_changed(false) end, { locked = t
 -- this file; it does nothing without the Yoga's touchscreen. Notes:
 -- yoga/docs/touch-ux.md.
 yoga_hook("start")
+
+-- Elsewhere (the desk): hyprgrass gestures on Inkwire's tablet touchscreen, in a pcall
+-- like the Yoga's. Notes at the top of inkwire-touch.lua.
+if not yoga then
+    local ok, err = pcall(function()
+        assert(loadfile(hyprdir .. "/inkwire-touch.lua"))({ ws_step = ws_step })
+    end)
+    if not ok then pcall(hl.notification.create, { text = "inkwire-touch.lua: " .. tostring(err), timeout = 8000 }) end
+end
