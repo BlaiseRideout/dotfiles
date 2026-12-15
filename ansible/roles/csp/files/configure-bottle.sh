@@ -9,6 +9,8 @@ vkd3d=$5
 sync=$6
 software_gl=$7
 webview_software_raster=$8
+dxvk_per_app=${9:-true}
+gl_no_vsync=${10:-true}
 here=$(dirname "$(realpath "$0")")
 app=com.usebottles.bottles
 bottle=CSP-wine11
@@ -34,7 +36,11 @@ flock 9
 components=()
 [[ -x $runner_dir/bin/wine ]] || components+=("runner:$runner")
 [[ -d $data/vkd3d/$vkd3d_version ]] || components+=("vkd3d:$vkd3d_version")
-if [[ $dxvk == true && ! -d $data/dxvk/$dxvk_version ]]; then
+has_dxvk=false
+if [[ -d $data/dxvk ]] && compgen -G "$data/dxvk/dxvk-*" >/dev/null; then
+    has_dxvk=true
+fi
+if [[ $dxvk == true && $has_dxvk == false ]]; then
     components+=("dxvk:$dxvk_version")
 fi
 if (( ${#components[@]} )); then
@@ -44,7 +50,7 @@ if (( ${#components[@]} )); then
 fi
 test -x "$runner_dir/bin/wine"
 test -d "$data/vkd3d/$vkd3d_version"
-if [[ $dxvk == true ]]; then test -d "$data/dxvk/$dxvk_version"; fi
+if [[ $dxvk == true ]]; then compgen -G "$data/dxvk/dxvk-*" >/dev/null; fi
 
 patches=$docs/wine-patches
 build_id=$(cat "$here/build-patches.sh" "$patches/"{dcomp-shared-visual,d2d1-source-copy}.patch | sha256sum | cut -d ' ' -f 1)
@@ -79,7 +85,7 @@ fi
 
 flatpak run --filesystem="$here":ro --command=python3 "$app" "$here/settings.py" \
     "$prefix/bottle.yml" "$runner" "$renderer" "$dxvk" "$vkd3d" "$sync" \
-    "$dxvk_version" "$vkd3d_version" "$software_gl" "$webview_software_raster"
+    "$dxvk_version" "$vkd3d_version" "$software_gl" "$webview_software_raster" "$gl_no_vsync"
 
 if [[ ! -e $prefix/.csp-wine11-registry ]]; then
     flatpak run --env="WINEPREFIX=$prefix" --env='WINEDLLOVERRIDES=mscoree,mshtml=d;winemenubuilder.exe=d' \
@@ -90,4 +96,44 @@ if [[ ! -e $prefix/.csp-wine11-registry ]]; then
         ' sh "$runner_dir"
     touch "$prefix/.csp-wine11-registry"
     echo 'CSP changed: configured Windows version and WebView2 registry'
+fi
+
+if [[ $(cat "$prefix/.csp-wine11-renderer" 2>/dev/null || true) != "$renderer" ]]; then
+    flatpak run --env="WINEPREFIX=$prefix" --env='WINEDLLOVERRIDES=mscoree,mshtml=d;winemenubuilder.exe=d' \
+        --env=WINEDEBUG=-all --command=sh "$app" -ec '
+            "$1/bin/wine" reg add "HKCU\Software\Wine\Direct3D" /v renderer /d "$2" /f
+            "$1/bin/wineserver" -w
+        ' sh "$runner_dir" "$renderer"
+    printf '%s\n' "$renderer" > "$prefix/.csp-wine11-renderer"
+    echo "CSP changed: set Wine Direct3D renderer to $renderer"
+fi
+
+dxvk_mode="off"
+if [[ $dxvk == true ]]; then
+    dxvk_mode=$([[ $dxvk_per_app == true ]] && echo "per-app" || echo "global")
+fi
+if [[ $(cat "$prefix/.csp-wine11-dxvk-mode" 2>/dev/null || true) != "$dxvk_mode" ]]; then
+    flatpak run --env="WINEPREFIX=$prefix" --env='WINEDLLOVERRIDES=mscoree,mshtml=d;winemenubuilder.exe=d' \
+        --env=WINEDEBUG=-all --command=sh "$app" -ec '
+            mode=$2
+            for dll in d3d8 d3d9 d3d10core d3d11 dxgi; do
+                if [ "$mode" = "per-app" ]; then
+                    "$1/bin/wine" reg add "HKCU\Software\Wine\DllOverrides" /v "$dll" /d builtin /f
+                    "$1/bin/wine" reg add "HKCU\Software\Wine\AppDefaults\CLIPStudioPaint.exe\DllOverrides" /v "$dll" /d "native,builtin" /f
+                    "$1/bin/wine" reg add "HKCU\Software\Wine\AppDefaults\msedgewebview2.exe\DllOverrides" /v "$dll" /d builtin /f
+                elif [ "$mode" = "global" ]; then
+                    "$1/bin/wine" reg add "HKCU\Software\Wine\DllOverrides" /v "$dll" /d "native,builtin" /f
+                    "$1/bin/wine" reg delete "HKCU\Software\Wine\AppDefaults\CLIPStudioPaint.exe\DllOverrides" /v "$dll" /f 2>/dev/null || true
+                    "$1/bin/wine" reg delete "HKCU\Software\Wine\AppDefaults\msedgewebview2.exe\DllOverrides" /v "$dll" /f 2>/dev/null || true
+                else
+                    "$1/bin/wine" reg add "HKCU\Software\Wine\DllOverrides" /v "$dll" /d builtin /f
+                    "$1/bin/wine" reg delete "HKCU\Software\Wine\AppDefaults\CLIPStudioPaint.exe\DllOverrides" /v "$dll" /f 2>/dev/null || true
+                    "$1/bin/wine" reg add "HKCU\Software\Wine\AppDefaults\msedgewebview2.exe\DllOverrides" /v "$dll" /d builtin /f
+                fi
+            done
+            "$1/bin/wine" reg add "HKCU\Software\Wine\AppDefaults\msedgewebview2.exe\DllOverrides" /v dcomp /d builtin /f
+            "$1/bin/wineserver" -w
+        ' sh "$runner_dir" "$dxvk_mode"
+    printf '%s\n' "$dxvk_mode" > "$prefix/.csp-wine11-dxvk-mode"
+    echo "CSP changed: configured DXVK DLL overrides ($dxvk_mode)"
 fi

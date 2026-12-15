@@ -1,9 +1,12 @@
 ---
-csp_dxvk: false
+csp_dxvk: true
+csp_dxvk_per_app: true
 csp_vkd3d: true
 csp_renderer: gl
+csp_gl_no_vsync: true
 csp_software_gl: false
 csp_webview_software_raster: "{{ ansible_facts['hostname'] == 'nhuto' }}"
+csp_cpu_affinity: "{{ '0,2,4,6,8,10,12,14' if ansible_facts['hostname'] == 'nhuto' else '' }}"
 csp_sync: auto
 csp_install: false
 csp_installer_url: https://vd.clipstudio.net/clipcontent/paint/app/515/CSP_515w_setup.exe

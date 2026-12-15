@@ -20,5 +20,14 @@
     Keywords=drawing;painting;manga;comic;csp;celsys;
     StartupNotify=true
     StartupWMClass=clipstudiopaint.exe
+    Actions=Compatibility;SoftwareOpenGL;
+
+    [Desktop Action Compatibility]
+    Name=Launch in Compatibility Mode (WebView2)
+    Exec=${config.home.homeDirectory}/.local/bin/clip-studio-paint --compat
+
+    [Desktop Action SoftwareOpenGL]
+    Name=Launch with Software OpenGL
+    Exec=${config.home.homeDirectory}/.local/bin/clip-studio-paint --software-gl
   '';
 }

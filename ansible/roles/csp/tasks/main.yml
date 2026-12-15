@@ -35,6 +35,8 @@
       - "{{ csp_sync }}"
       - "{{ csp_software_gl | bool | lower }}"
       - "{{ csp_webview_software_raster | bool | lower }}"
+      - "{{ csp_dxvk_per_app | bool | lower }}"
+      - "{{ csp_gl_no_vsync | bool | lower }}"
   register: csp_bottle_result
   changed_when: "'CSP changed:' in csp_bottle_result.stdout"
 
@@ -68,7 +70,7 @@
     path: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/clip-studio-paint.desktop"
   register: csp_desktop
 
-- name: Install the CSP desktop entry with a software OpenGL action
+- name: Install the CSP desktop entry with compatibility and software OpenGL actions
   ansible.builtin.copy:
     dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/clip-studio-paint.desktop"
     mode: "0644"
@@ -76,15 +78,19 @@
       [Desktop Entry]
       Type=Application
       Name=Clip Studio Paint
-      Exec="{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint"
+      Exec={% if csp_cpu_affinity %}env CSP_CPU_AFFINITY={{ csp_cpu_affinity }} {% endif %}"{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint"
       Icon={{ ansible_facts['env']['HOME'] }}/.local/share/pixmaps/clip-studio-paint.png
       Categories=Graphics;2DGraphics;RasterGraphics;
       StartupWMClass=clipstudiopaint.exe
-      Actions=SoftwareOpenGL;
+      Actions=Compatibility;SoftwareOpenGL;
+
+      [Desktop Action Compatibility]
+      Name=Launch in Compatibility Mode (WebView2)
+      Exec={% if csp_cpu_affinity %}env CSP_CPU_AFFINITY={{ csp_cpu_affinity }} {% endif %}"{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint" --compat
 
       [Desktop Action SoftwareOpenGL]
       Name=Launch with Software OpenGL
-      Exec="{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint" --software-gl
+      Exec={% if csp_cpu_affinity %}env CSP_CPU_AFFINITY={{ csp_cpu_affinity }} {% endif %}"{{ ansible_facts['env']['HOME'] }}/.local/bin/clip-studio-paint" --software-gl
   when: not csp_desktop.stat.islnk | default(false)
 
 - name: Install the pinned CSP editor

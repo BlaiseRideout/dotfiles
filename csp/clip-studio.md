@@ -19,24 +19,37 @@ next to the patched ones, and verifies the CSP 5.1.5 installer by checksum.
 Existing CSP profiles and projects stay in the bottle. Sign in through CSP
 with your own account when you want to activate it.
 
-The graphics defaults are `csp_renderer=gl`, `csp_dxvk=false`, and
-`csp_vkd3d=true`. Override these with extra vars for GPU-specific testing.
-DXVK is off by default because the WebView2 panel needs Wine's composition
-swap chain. The role selects NTSync when Bottles can access `/dev/ntsync`
-and otherwise uses FSync. Set `csp_sync` to override that choice.
+The graphics defaults are `csp_renderer=gl`, `csp_dxvk=true`, `csp_dxvk_per_app=true`,
+`csp_gl_no_vsync=true`, and `csp_vkd3d=true`. Override these with extra vars for GPU-specific testing.
+Per-app `DllOverrides` enable DXVK only for `CLIPStudioPaint.exe` while keeping global and
+`msedgewebview2.exe` on builtin wined3d. Because DXVK returns `E_NOTIMPL` for
+`CreateSwapChainForComposition`, CSP bypasses the wined3d composition swap chain for its 2D canvas,
+unlocking native 240 Hz panning on nhuto (up from ~47 Hz under wined3d GL), cutting 1000px Oil Paint
+catch-up time by ~18% and CPU by ~39%, and fixing stuck Quick Shape `Edit` pills. On nhuto the role
+also pins launches to one thread per P-core (`csp_cpu_affinity=0,2,4,6,8,10,12,14`).
 
-Hardware OpenGL is the default on both hosts. On nhuto's RTX 4080, the
-matching Flatpak NVIDIA driver loaded and both the splash and native login
-form rendered. WebView2 logged Skia shader failures when the Try for free
-controls flickered or disappeared. On nhuto the role disables GPU
-rasterization inside WebView2 (`csp_webview_software_raster=true`), which
-allows the Doodle controls to render while the editor still uses NVIDIA.
-Yoga keeps the original WebView2 flags.
+The tradeoff of per-app DXVK is that in-app WebView2 dialogs hosted by `CLIPStudioPaint.exe`
+(such as **Help → Review/Change License…** or **Try for free**) draw solid white. Whenever you need
+those panels, close CSP and choose **Launch in Compatibility Mode (WebView2)** from the desktop
+entry's actions or run `clip-studio-paint --compat`. That overrides `WINEDLLOVERRIDES` back to
+Wine's builtin wined3d GL (with `__GL_SYNC_TO_VBLANK=0`, still ~155–174 Hz panning under Hyprland)
+without modifying the bottle. The next normal launch uses the fast DXVK path again.
+
+The role selects NTSync when Bottles can access `/dev/ntsync` and otherwise uses FSync. Set
+`csp_sync` to override that choice.
+
+Hardware OpenGL/Vulkan is the default on both hosts. On nhuto's RTX 4080, ensure Flatpak's
+`org.freedesktop.Platform.GL.nvidia-<ver>` (+ `GL32`) matches the host kernel driver version
+(`/sys/module/nvidia/version`), otherwise Bottles silently falls back to Mesa `llvmpipe`.
+WebView2 logged Skia shader failures when the Try for free controls flickered or disappeared. On
+nhuto the role disables GPU rasterization inside WebView2 (`csp_webview_software_raster=true`),
+which allows the Doodle controls to render while the editor still uses NVIDIA. Yoga keeps the
+original WebView2 flags.
 
 To try Mesa software OpenGL for the entire app, close CSP and choose
 **Launch with Software OpenGL** from the desktop entry's actions or run
-`clip-studio-paint --software-gl`. The next normal launch uses hardware
-OpenGL. Set `csp_software_gl=true` to use Mesa for every launch.
+`clip-studio-paint --software-gl` (this also forces builtin wined3d). The next normal launch uses
+hardware acceleration. Set `csp_software_gl=true` to use Mesa for every launch.
 
 The sections below record the original Yoga experiments. The playbook uses
 the later Windows 10 and WebView2 settings.

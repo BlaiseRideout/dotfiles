@@ -28,9 +28,31 @@ if [ -f "$src" ] && { [ ! -f "$shim" ] || [ "$src" -nt "$shim" ]; }; then
 fi
 env_args=()
 [ -f "$shim" ] && env_args=(--env="LD_PRELOAD=$shim")
-if [ "${1:-}" = "--software-gl" ]; then
-  shift
-  env_args+=(--env=__GLX_VENDOR_LIBRARY_NAME=mesa --env=LIBGL_ALWAYS_SOFTWARE=1)
-fi
+# Compatibility / software-GL flags override AppDefaults DXVK back to Wine's builtin wined3d
+# (needed for in-app WebView2 dialogs such as Review/Change License or Try for free).
+wined3d_override="d3d8,d3d9,d3d10core,d3d11,dxgi=b"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --compat)
+      shift
+      env_args+=(--env="WINEDLLOVERRIDES=$wined3d_override")
+      ;;
+    --software-gl)
+      shift
+      env_args+=(
+        --env="WINEDLLOVERRIDES=$wined3d_override"
+        --env=__GLX_VENDOR_LIBRARY_NAME=mesa
+        --env=LIBGL_ALWAYS_SOFTWARE=1
+      )
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 
-exec flatpak run "${env_args[@]}" --command=bottles-cli "$APP" run -b "$bottle" -e "$exe" "$@"
+cmd=(flatpak run "${env_args[@]}" --command=bottles-cli "$APP" run -b "$bottle" -e "$exe" "$@")
+if [ -n "${CSP_CPU_AFFINITY:-}" ] && command -v taskset >/dev/null 2>&1; then
+  cmd=(taskset -c "$CSP_CPU_AFFINITY" "${cmd[@]}")
+fi
+exec "${cmd[@]}"
