@@ -1,0 +1,59 @@
+--- a/data/nwg-dock-hyprland/images/task-multiple-vertical.svg
++++ b/data/nwg-dock-hyprland/images/task-multiple-vertical.svg
+@@ -55,14 +55,14 @@
+      inkscape:groupmode="layer"
+      id="layer1">
+     <circle
+-       style="fill:#00ffff;fill-opacity:1;stroke:#444444;stroke-width:0.239071;stroke-opacity:1"
++       style="fill:#d18ea6;fill-opacity:1;stroke:#585a58;stroke-width:0.239071;stroke-opacity:1"
+        id="path833"
+        cx="-8.0527248"
+        cy="1.1906252"
+        r="0.93879807"
+        transform="rotate(-90)" />
+     <circle
+-       style="fill:#00ffff;fill-opacity:1;stroke:#444444;stroke-width:0.239071;stroke-opacity:1"
++       style="fill:#d18ea6;fill-opacity:1;stroke:#585a58;stroke-width:0.239071;stroke-opacity:1"
+        id="path833-3"
+        cx="-4.736042"
+        cy="1.1906252"
+--- a/data/nwg-dock-hyprland/images/task-multiple.svg
++++ b/data/nwg-dock-hyprland/images/task-multiple.svg
+@@ -55,13 +55,13 @@
+      inkscape:groupmode="layer"
+      id="layer1">
+     <circle
+-       style="fill:#00ffff;fill-opacity:1;stroke:#444444;stroke-width:0.239071;stroke-opacity:1"
++       style="fill:#d18ea6;fill-opacity:1;stroke:#585a58;stroke-width:0.239071;stroke-opacity:1"
+        id="path833"
+        cx="4.691658"
+        cy="1.0583333"
+        r="0.93879807" />
+     <circle
+-       style="fill:#00ffff;fill-opacity:1;stroke:#444444;stroke-width:0.239071;stroke-opacity:1"
++       style="fill:#d18ea6;fill-opacity:1;stroke:#585a58;stroke-width:0.239071;stroke-opacity:1"
+        id="path833-3"
+        cx="8.0083418"
+        cy="1.0583333"
+--- a/data/nwg-dock-hyprland/images/task-single-vertical.svg
++++ b/data/nwg-dock-hyprland/images/task-single-vertical.svg
+@@ -55,7 +55,7 @@
+      inkscape:groupmode="layer"
+      id="layer1">
+     <circle
+-       style="fill:#00ffff;fill-opacity:1;stroke:#444444;stroke-width:0.239071;stroke-opacity:1"
++       style="fill:#d18ea6;fill-opacity:1;stroke:#585a58;stroke-width:0.239071;stroke-opacity:1"
+        id="path833"
+        cx="1.1906252"
+        cy="6.3499999"
+--- a/data/nwg-dock-hyprland/images/task-single.svg
++++ b/data/nwg-dock-hyprland/images/task-single.svg
+@@ -55,7 +55,7 @@
+      inkscape:groupmode="layer"
+      id="layer1">
+     <circle
+-       style="fill:#00ffff;fill-opacity:1;stroke:#444444;stroke-width:0.239071;stroke-opacity:1"
++       style="fill:#d18ea6;fill-opacity:1;stroke:#585a58;stroke-width:0.239071;stroke-opacity:1"
+        id="path833"
+        cx="6.3499999"
+        cy="1.0583333"
