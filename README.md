@@ -39,6 +39,10 @@ for its flat tray icons. The tray service starts in an active graphical session,
 or on the next graphical login. Use `-e noctalia=false` to skip this setup.
 The shared SSH agent starts after Home Manager links its unit.
 
+On the Yoga, run `build/nwg-dock/build.sh` once to install the patched dock
+for the next Hyprland login. The build uses the host's GTK4 and gtk4-layer-shell.
+Until the build is installed, the Yoga uses its Noctalia dock.
+
 Zsh uses Oh My Zsh with the existing Powerline prompt. Home Manager supplies
 Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting; `.zshrc` stays editable.
 

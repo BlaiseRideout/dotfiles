@@ -1,0 +1,6 @@
+# Loaded only while the patched dock is selected on the Yoga.
+[dock]
+enabled = false
+
+[dock.monitor.eDP-2]
+enabled = false

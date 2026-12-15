@@ -713,7 +713,9 @@ hl.on("hyprland.start", function()
     -- passwords. Without it (nhuto-Mint): hyprpaper, the Hypr polkit agent
     -- (the distro's, or Nix's linked by home/hosts/nhuto-Mint.nix), and mako,
     -- which D-Bus starts on the first notification. No bar there.
-    if succeeds("command -v noctalia") then
+    if yoga and succeeds("command -v noctalia") then
+        exec([["$HOME/.dotfiles/build/nwg-dock/start-yoga.sh"]])
+    elseif succeeds("command -v noctalia") then
         exec("noctalia")
     else
         exec("hyprpaper")
