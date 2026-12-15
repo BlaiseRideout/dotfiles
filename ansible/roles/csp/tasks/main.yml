@@ -40,6 +40,32 @@
   register: csp_bottle_result
   changed_when: "'CSP changed:' in csp_bottle_result.stdout"
 
+- name: Find the installed CSP editor
+  ansible.builtin.find:
+    paths: "{{ csp_data }}/bottles/CSP-wine11/drive_c/Program Files/CELSYS"
+    patterns: CLIPStudioPaint.exe
+    recurse: true
+  register: csp_exe
+
+- name: Set CSP's touch-pan throttle
+  when: csp_exe.files | length > 0 and not ansible_check_mode
+  ansible.builtin.command:
+    argv:
+      - "{{ csp_repo }}/csp/bin/csp-touch-unthrottle"
+      - --exe
+      - "{{ csp_exe.files[0].path }}"
+      - --ms
+      - "{{ csp_touch_pan_min_ms }}"
+  register: csp_touch_result
+  changed_when: "'CSP changed:' in csp_touch_result.stdout"
+
+- name: Set DXVK's sleep busy-wait in the CSP bottle
+  when: csp_dxvk | bool and not ansible_check_mode
+  ansible.builtin.command:
+    argv: "{{ [csp_repo ~ '/csp/bin/csp-dxvk-nospin', '--dll', csp_data ~ '/bottles/CSP-wine11/drive_c/windows/system32/dxgi.dll'] + ([] if csp_dxvk_no_spin | bool else ['--restore']) }}"
+  register: csp_nospin_result
+  changed_when: "'CSP changed:' in csp_nospin_result.stdout"
+
 - name: Create CSP launcher directories
   ansible.builtin.file:
     path: "{{ ansible_facts['env']['HOME'] }}/{{ item }}"

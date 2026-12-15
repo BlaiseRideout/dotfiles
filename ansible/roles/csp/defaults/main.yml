@@ -8,6 +8,10 @@ csp_software_gl: false
 csp_webview_software_raster: "{{ ansible_facts['hostname'] == 'nhuto' }}"
 csp_cpu_affinity: "{{ '0,2,4,6,8,10,12,14' if ansible_facts['hostname'] == 'nhuto' else '' }}"
 csp_sync: auto
+# Minimum ms between CSP touch-pan updates (csp-touch-unthrottle); 32 is CSP's own ~31 Hz cap.
+csp_touch_pan_min_ms: 8
+# Skip DXVK dxgi.dll's sleep busy-wait in the bottle (csp-dxvk-nospin); ~90% of a core idle otherwise.
+csp_dxvk_no_spin: true
 csp_install: false
 csp_installer_url: https://vd.clipstudio.net/clipcontent/paint/app/515/CSP_515w_setup.exe
 csp_installer_checksum: sha256:9955e53321a59c0cea9054f7b0aa825d40fef3247e90ec1f2c2304a5f17b3251

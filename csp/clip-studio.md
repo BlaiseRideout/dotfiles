@@ -27,6 +27,8 @@ Per-app `DllOverrides` enable DXVK only for `CLIPStudioPaint.exe` while keeping 
 unlocking native 240 Hz panning on nhuto (up from ~47 Hz under wined3d GL), cutting 1000px Oil Paint
 catch-up time by ~18% and CPU by ~39%, and fixing stuck Quick Shape `Edit` pills. On nhuto the role
 also pins launches to one thread per P-core (`csp_cpu_affinity=0,2,4,6,8,10,12,14`).
+The role also lifts CSP's 32 ms touch-pan throttle (`csp_touch_pan_min_ms=8`; see "Touch pan at 30 Hz")
+and DXVK's vblank busy-wait (`csp_dxvk_no_spin=true`; see "Idle CPU").
 
 The tradeoff of per-app DXVK is that in-app WebView2 dialogs hosted by `CLIPStudioPaint.exe`
 (such as **Help → Review/Change License…** or **Try for free**) draw solid white. Whenever you need
@@ -98,6 +100,75 @@ the same Wine 11.20 bottle received both contacts as `WM_POINTER` events
 with `GetPointerInfo` returning touch, but Wine returned zero for both
 `SM_DIGITIZER` and `SM_MAXIMUMTOUCHES`. Those zero values did not prevent
 CSP's own gesture mode from panning and zooming in the normal bottle.
+
+### Touch pan at 30 Hz: CSP's own throttle, patched out (2026-12-14)
+
+With Clip Studio gestures, one- and two-finger touch panning redrew at exactly 30 Hz (Inkwire
+debug panel: ~30 fps vs 80-90 in Krita), while Space+mouse and Space+pen panned the same canvas
+at the full 90 Hz and the post-lift coast also ran at ~90 Hz. Measured with XDamage on the CSP
+window and a uinput multitouch device. Not Wine: a `+cursor,+message` trace showed every
+`XI_TouchUpdate` delivered to CSP as `WM_POINTERUPDATE` within 1 ms at 90 Hz, and the rate was
+the same on the 240 Hz DP-3. Odd input rates gave it away as a threshold, not a timer: 100 Hz
+input redrew every 40 ms, 125 and 250 Hz every 32 ms, 30/60/90/150 Hz every 33 ms.
+
+Traced live with gdb (non-stopping breakpoints plus a `.pdata` unwinder) in CSP 5.1.5: the
+scroll gesture detector reaches `EmitGesture` (`0x141b9a500`) ~91 times a second, but its
+callback into the view only ~30 times. At `0x141b9a0cc` the detector does
+`if (now_ms - last_emit_ms < 32) suppress = 1` (`cmp rax,0x20`, timestamps from `timeGetTime`
+via `0x1420f1230`), and `EmitGesture` drops suppressed scroll updates. CSP would do the same on
+Windows.
+
+`csp/bin/csp-touch-unthrottle` rewrites that immediate (default 8 ms, i.e. up to 125 Hz;
+`--ms 32` restores CSP's value, `--check` reports it). It requires the surrounding code to match
+exactly once, keeps the original exe as `CLIPStudioPaint.exe.orig-<sha256 prefix>`, and replaces
+the file atomically. The role runs it on every converge (`csp_touch_pan_min_ms`, default 8), so a
+CSP update gets re-patched, or the role fails loudly if the code moved. Result on `INKWIRE-1`:
+one- and two-finger pan 30.0 -> 90.0 Hz (11.2 ms frames); post-lift coast unchanged. The
+coast sometimes not starting after a drag in one direction happens with the original value too.
+
+Side effect to watch: the same block feeds the two-finger divergence check (each finger's step
+direction via atan2; a spread over 35° latches a flag for the rest of the touch, which skips a
+two-finger follow-up at lift, likely the coast). Shorter steps make real fingers' directions
+noisier, so a slow two-finger pan may stop dead on lift more often. Synthetic (parallel) fingers
+can't show it; if it bites, try `csp_touch_pan_min_ms: 16` or 12. CSP CPU during touch pan rose
+only ~5-7 points of a core (106 -> 113% one finger, 113 -> 118% two).
+2026-12-15: two-finger pinch felt juddery. 16 ms didn't help, and pan felt slightly worse, so 8
+stays. The judder is CSP's own zoom detents, not the throttle. A synthetic symmetric pinch
+(scratch `pinch_rate.py`: XDamage on the CSP window, uinput two-finger spread) redraws
+steadily, except for a freeze at each preset zoom level (the `Canvas.ViewScaleList`
+steps 25, 33.3, 50, 66.7, 100, 150, 200, 400 %, ...). Each freeze covers a fixed ~1.1x change in finger spread: 270 / 135 / 70 ms at
+200 / 400 / 800 px/s. The freezes were identical at stock 32 ms and with Preferences -> Canvas
+**Limit the display scale of tools and gestures** off, while CSP used ~15% of a core (waiting,
+not rendering). Not patched yet.
+
+Stray brush mark on finger lift (2026-12-15, not caused by the patches): right after a CSP
+launch, a one-finger tap, or a pan that comes to rest before the finger lifts, leaves a dot of
+the current brush. A pan released with momentum (coast) leaves none. It stops once the pen has
+been used, such as tapping a tool button with it. Same with the throttle back at 32 ms and in
+`--compat` (no DXVK). Raw evdev on `Inkwire Touch` was a clean single contact, with no pen or
+pointer events at the lift. So CSP handles finger input as brush input until the pen has been
+used. Workaround: touch the pen to the screen once after each launch.
+
+### Idle CPU: DXVK's WaitForVBlank busy-wait, patched out (2026-12-14)
+
+With the default DXVK launch, CSP used ~90% of a core while idle. One thread runs
+`IDXGIOutput::WaitForVBlank` in a loop (`0x141b8317a`, timed with `steady_clock`), 180 times a
+second: it paces to DP-2's 180 Hz, not the monitor the window is on. DXVK 3.1.1 implements it as
+"Inaccurate": sleep to an estimated vblank via `Sleep::sleep`, which busy-waits the final
+`4 x granularity + duration/6`. Wine's `NtQueryTimerResolution` reports 1 ms, so it slept 0.65 ms
+and spun 4.9 ms of every 5.55 ms period. DXVK's own comment notes Wine's `NtDelayExecution` is
+precise. Zeroing the granularity and threshold in the running process: thread 87% -> 0%, CSP idle
+~90% -> 4.3%, vblank pacing unchanged (180.0/s, p10-p90 5.46-5.65 ms vs 5.50-5.61), touch pan
+still 90 Hz. `--compat` (Wine's own dxgi) is not affected.
+
+`csp/bin/csp-dxvk-nospin` patches the bottle's `system32/dxgi.dll` (not Bottles' shared DXVK
+component): `Sleep::sleep` loads a 0 threshold and skips the `duration/6` add (6 bytes at file
+offset `0x15d880`, matching DXVK 3.1.1 exactly once; `--restore`, `--check`; original kept as
+`dxgi.dll.orig-<sha256 prefix>`). That covers every `Sleep::sleep` user in dxgi.dll; CSP has no
+DXVK swap chain, so the frame limiter isn't in play. The role runs it when `csp_dxvk` and
+`csp_dxvk_no_spin` (default true) are set, so a Bottles DXVK reinstall gets re-patched, and a new
+DXVK version fails loudly until the patch is re-derived. Worth fixing upstream in DXVK's
+`WaitForVBlank`.
 
 ## Prepared
 

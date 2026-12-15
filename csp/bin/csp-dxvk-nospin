@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Stop DXVK's dxgi.dll busy-waiting in CSP's vblank thread (csp/clip-studio.md, "Idle CPU").
+
+CSP calls IDXGIOutput::WaitForVBlank in a loop on its own thread (once per refresh of DP-2,
+180 Hz on nhuto). DXVK 3.1.1 implements it by sleeping to an estimated vblank through
+Sleep::sleep, which busy-waits the final 4 x timer granularity + duration/6. Wine reports a 1 ms
+granularity, so the thread spins ~4.9 ms of every 5.55 ms period (~89% of a core) even with CSP
+idle. Wine's NtDelayExecution is precise, so this patch makes Sleep::sleep skip the busy-wait:
+its first instructions load the threshold and add duration/6 only when the granularity is
+non-zero; the patch loads 0 instead and always skips the add.
+
+  csp-dxvk-nospin              # patch the CSP-wine11 bottle's system32/dxgi.dll
+  csp-dxvk-nospin --restore    # put DXVK's original code back
+  csp-dxvk-nospin --check      # report the state, change nothing
+
+$CSP_BOTTLE picks another bottle; --dll names the file directly. Only the bottle's copy is
+changed, never Bottles' shared DXVK component. The code must match DXVK 3.1.1's exactly once,
+so another DXVK build is refused rather than guessed at. Before the first change, the original is
+kept next to it as dxgi.dll.orig-<sha256 prefix>. The file is replaced atomically, so a running
+CSP keeps what it loaded until restarted. Prints "CSP changed: ..." when it writes.
+"""
+import argparse
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+
+# Sleep::sleep prologue, after `if (!m_initialized) initialize()` (DXVK 3.1.1, mingw build):
+#   mov r12,[rbp+0x20]        ; threshold = m_sleepThreshold
+#   cmp qword [rbp+0x18],0    ; if (m_sleepGranularity != 0)
+#   je  +0x14                 ;   threshold += duration / 6
+#   movabs rax,0xaaaaaaaaaaaaaaab
+ORIGINAL = bytes.fromhex("4c8b6520" "48837d1800" "7414" "48b8abaaaaaaaaaaaaaa")
+PATCHED = bytes.fromhex("4531e490" "48837d1800" "eb14" "48b8abaaaaaaaaaaaaaa")  # xor r12d,r12d; nop / jmp
+
+
+def bottle_dll(bottle):
+    p = os.path.expanduser(f"~/.var/app/com.usebottles.bottles/data/bottles/bottles/{bottle}/drive_c/windows/system32/dxgi.dll")
+    if not os.path.exists(p):
+        sys.exit(f"csp-dxvk-nospin: no {p}")
+    return p
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--restore", action="store_true", help="restore DXVK's original busy-wait")
+    g.add_argument("--check", action="store_true", help="report the current state only")
+    ap.add_argument("--dll", help="path to dxgi.dll")
+    a = ap.parse_args()
+
+    dll = a.dll or bottle_dll(os.environ.get("CSP_BOTTLE", "CSP-wine11"))
+    data = open(dll, "rb").read()
+    n_orig, n_patched = data.count(ORIGINAL), data.count(PATCHED)
+    if (n_orig, n_patched) not in ((1, 0), (0, 1)):
+        sys.exit(f"csp-dxvk-nospin: expected DXVK 3.1.1's Sleep::sleep once in {dll}, found "
+                 f"{n_orig} original / {n_patched} patched; another DXVK build needs the patch re-derived")
+    state = "patched" if n_patched else "original"
+    if a.check:
+        print(f"{state}: {dll}")
+        return
+    want = "original" if a.restore else "patched"
+    if state == want:
+        print(f"CSP unchanged: DXVK sleep already {state}")
+        return
+
+    if state == "original":
+        backup = f"{dll}.orig-{hashlib.sha256(data).hexdigest()[:12]}"
+        if not os.path.exists(backup):
+            shutil.copy2(dll, backup)
+    src, dst = (PATCHED, ORIGINAL) if a.restore else (ORIGINAL, PATCHED)
+    out = data.replace(src, dst, 1)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dll), prefix=".csp-dxvk-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(out)
+        shutil.copystat(dll, tmp)
+        os.replace(tmp, dll)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    print(f"CSP changed: DXVK sleep {state} -> {want} in {dll}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,88 @@
+Not yet submitted upstream. Against DXVK master 882df46 (same code as v3.1.1).
+Apply: git apply dxgi-waitforvblank-no-spin.patch
+Applies cleanly to v3.1.1 too. Built 2026-12-15 on v3.1.1 with mingw-w64-gcc
+(meson --cross-file build-win64.txt --buildtype release; ninja src/dxgi/dxgi.dll;
+needs `git submodule update --init --recursive`) and run in CSP 5.1.5 on nhuto
+(Wine 11.20 staging, 180 Hz): whole-process idle CPU 1.8%, no thread above 1.2%;
+WaitForVBlank 180.2/s, interval p10/p50/p90 5.47/5.55/5.63 ms. Stock 3.1.1 in the
+same setup: the vblank thread ~87-90% of a core, 5.50-5.61 ms. The binary
+equivalent (csp/bin/csp-dxvk-nospin, which removes the spin for every dxgi.dll
+Sleep::sleep caller): thread 0%, process 4.3%, 5.46-5.65 ms.
+
+diff --git a/src/dxgi/dxgi_output.cpp b/src/dxgi/dxgi_output.cpp
+index 8814f5c..74369e6 100644
+--- a/src/dxgi/dxgi_output.cpp
++++ b/src/dxgi/dxgi_output.cpp
+@@ -487,8 +487,11 @@ namespace dxvk {
+ 
+     m_monitorInfo->ReleaseMonitorData();
+ 
+-    // Sleep until the given time point
+-    Sleep::sleepUntil(t1, t2);
++    // Sleep until the given time point. The target is only an estimate,
++    // so do not busy-wait for it: applications commonly call this in a
++    // loop on a dedicated thread, and spinning for the last part of every
++    // refresh period would keep that thread busy most of the time.
++    Sleep::sleepUntilCoarse(t1, t2);
+     return S_OK;
+   }
+   
+diff --git a/src/util/util_sleep.cpp b/src/util/util_sleep.cpp
+index bf28980..4fcdb83 100644
+--- a/src/util/util_sleep.cpp
++++ b/src/util/util_sleep.cpp
+@@ -107,6 +107,18 @@ namespace dxvk {
+   }
+ 
+ 
++  Sleep::TimePoint Sleep::sleepCoarse(TimePoint t0, TimerDuration duration) {
++    if (duration <= TimerDuration::zero())
++      return t0;
++
++    if (!m_initialized.load())
++      initialize();
++
++    systemSleep(duration);
++    return dxvk::high_resolution_clock::now();
++  }
++
++
+   void Sleep::systemSleep(TimerDuration duration) {
+ #ifdef _WIN32
+     if (NtDelayExecution) {
+diff --git a/src/util/util_sleep.h b/src/util/util_sleep.h
+index 59d4d00..2b470d4 100644
+--- a/src/util/util_sleep.h
++++ b/src/util/util_sleep.h
+@@ -41,6 +41,22 @@ namespace dxvk {
+       return sleepFor(t0, t1 - t0);
+     }
+ 
++    /**
++     * \brief Sleeps until a given time point without busy-waiting
++     *
++     * Only uses the system sleep primitive, so wake-up may be late
++     * by up to the system timer granularity. Meant for waits whose
++     * deadline is only an estimate, where spinning would burn CPU
++     * without making the result more accurate.
++     * \param [in] t0 Current time
++     * \param [in] t1 Target time
++     * \returns Time after sleep has finished
++     */
++    static TimePoint sleepUntilCoarse(TimePoint t0, TimePoint t1) {
++      return s_instance.sleepCoarse(t0,
++        std::chrono::duration_cast<TimerDuration>(t1 - t0));
++    }
++
+   private:
+ 
+     static Sleep s_instance;
+@@ -71,6 +87,8 @@ namespace dxvk {
+ 
+     TimePoint sleep(TimePoint t0, TimerDuration duration);
+ 
++    TimePoint sleepCoarse(TimePoint t0, TimerDuration duration);
++
+     void systemSleep(TimerDuration duration);
+ 
+   };

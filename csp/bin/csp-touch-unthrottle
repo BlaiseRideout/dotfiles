@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Lift Clip Studio Paint's touch-pan throttle (csp/clip-studio.md, "Touch pan at 30 Hz").
+
+CSP's one-finger scroll gesture detector drops any pan update that arrives less than
+32 ms after the last one it emitted, so touch panning runs at ~31 Hz whatever the display
+or touch rate. That is a single `cmp rax,0x20` in CLIPStudioPaint.exe; this rewrites its
+immediate. 32 restores CSP's own value.
+
+  csp-touch-unthrottle              # set 8 ms (up to 125 Hz) in the CSP-wine11 bottle
+  csp-touch-unthrottle --ms 32      # back to CSP's default
+  csp-touch-unthrottle --check      # report the current value, change nothing
+
+$CSP_BOTTLE picks another bottle, as for clip-studio-paint; --exe names the file directly.
+The code around the byte must match exactly once, so a CSP update that moves or changes
+it is refused rather than guessed at. Before the first change to a given exe build, the
+original is kept next to it as CLIPStudioPaint.exe.orig-<sha256 prefix>. The file is
+replaced atomically, so a running CSP keeps the copy it started with until restarted.
+Prints "CSP changed: ..." when it writes (the Ansible role keys on that).
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+# Scroll detector: if (now - last_emit < IMM) suppress = 1  (CSP 5.1.5, 0x141b9a0cc)
+#   mov rcx,[rdi+0x58]; test rcx,rcx; jle +0x1a; mov rax,rcx; sub rax,[rdi+0xa0];
+#   cmp rax,IMM; jge +0x0a; mov dword [rdi+0xa8],1
+PATTERN = re.compile(
+    re.escape(bytes.fromhex("488b4f584885c97e1a488bc1482b87a0000000" "4883f8"))
+    + b"(.)"
+    + re.escape(bytes.fromhex("7d0ac787a800000001000000")),
+    re.DOTALL,
+)
+DEFAULT_MS = 8
+CSP_DEFAULT_MS = 32
+
+
+def find_exe(bottle):
+    root = os.path.expanduser(f"~/.var/app/com.usebottles.bottles/data/bottles/bottles/{bottle}/drive_c")
+    for pf in ("Program Files", "Program Files (x86)"):
+        for dirpath, _, files in os.walk(os.path.join(root, pf)):
+            for f in files:
+                if f.lower() == "clipstudiopaint.exe":
+                    return os.path.join(dirpath, f)
+    sys.exit(f"csp-touch-unthrottle: no CLIPStudioPaint.exe in bottle {bottle}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--ms", type=int, default=DEFAULT_MS, help=f"minimum ms between pan updates (default {DEFAULT_MS}; CSP's own is {CSP_DEFAULT_MS})")
+    ap.add_argument("--check", action="store_true", help="report the current value only")
+    ap.add_argument("--exe", help="path to CLIPStudioPaint.exe")
+    a = ap.parse_args()
+    if not 1 <= a.ms <= 127:
+        sys.exit("csp-touch-unthrottle: --ms must be 1-127")
+
+    exe = a.exe or find_exe(os.environ.get("CSP_BOTTLE", "CSP-wine11"))
+    data = open(exe, "rb").read()
+    hits = list(PATTERN.finditer(data))
+    if len(hits) != 1:
+        sys.exit(f"csp-touch-unthrottle: expected the throttle code once in {exe}, found {len(hits)}; "
+                 "CSP was probably updated, so the patch needs re-deriving (see csp/clip-studio.md)")
+    pos = hits[0].start(1)
+    cur = data[pos]
+    if a.check:
+        print(f"{cur} ms{' (CSP default)' if cur == CSP_DEFAULT_MS else ''}: {exe}")
+        return
+    if cur == a.ms:
+        print(f"CSP unchanged: touch pan throttle already {cur} ms")
+        return
+
+    if cur == CSP_DEFAULT_MS:
+        backup = f"{exe}.orig-{hashlib.sha256(data).hexdigest()[:12]}"
+        if not os.path.exists(backup):
+            shutil.copy2(exe, backup)
+    patched = data[:pos] + bytes([a.ms]) + data[pos + 1:]
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(exe), prefix=".csp-touch-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(patched)
+        shutil.copystat(exe, tmp)
+        os.replace(tmp, exe)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    print(f"CSP changed: touch pan throttle {cur} -> {a.ms} ms in {exe}")
+
+
+if __name__ == "__main__":
+    main()
