@@ -1,0 +1,161 @@
+diff --git a/src/ui/css.rs b/src/ui/css.rs
+index 7173166..d4ce341 100644
+--- a/src/ui/css.rs
++++ b/src/ui/css.rs
+@@ -158,4 +158,19 @@ pub(crate) fn load_dock_css(css_path: &Path, opacity: u8) -> CssWatchHandle {
+     css::load_css_from_data(&bounce_css);
+
++    // The GTK theme (gtk.css, PRIORITY_USER) paints `window.background` and
++    // outranks every dock provider, so a transparent canvas for a custom
++    // dock shape has to be forced above it.
++    if let Some(display) = gtk4::gdk::Display::default() {
++        let canvas = gtk4::CssProvider::new();
++        canvas.load_from_data(
++            "window.dock-canvas { background: none; border: none; box-shadow: none; }",
++        );
++        gtk4::style_context_add_provider_for_display(
++            &display,
++            &canvas,
++            gtk4::STYLE_PROVIDER_PRIORITY_USER + 10,
++        );
++    }
++
+     watch_handle
+ }
+diff --git a/src/ui/dock_box.rs b/src/ui/dock_box.rs
+index 36344d7..70e4ea4 100644
+--- a/src/ui/dock_box.rs
++++ b/src/ui/dock_box.rs
+@@ -7,5 +7,5 @@ use gtk4::prelude::*;
+ use nwg_common::compositor::WmClient;
+ use nwg_common::pinning;
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::collections::HashMap;
+ use std::rc::Rc;
+@@ -228,7 +228,115 @@ pub(crate) fn build(
+     main_box.add_controller(bg_gesture);
+
++    if config.position == crate::config::Position::Bottom {
++        install_magnification(&main_box, ctx.state.borrow().img_size_scaled);
++    }
++
+     main_box
+ }
+
++/// Scales each icon by its distance from the pointer. Keeping the transform
++/// on the image preserves the button's hit box and lets the parent item bounce.
++#[allow(deprecated)] // A widget-local CSS provider keeps each icon independent.
++fn install_magnification(dock: &gtk4::Box, icon_px: i32) {
++    const PEAK_GROWTH: f64 = 0.6;
++    const FALLOFF_IN_ITEMS: f64 = 0.85;
++
++    let icons: Vec<_> = crate::ui::widgets::children(dock)
++        .filter_map(|item| {
++            let button = item
++                .downcast_ref::<gtk4::Button>()
++                .cloned()
++                .or_else(|| item.downcast_ref::<gtk4::Box>().and_then(find_child_button))?;
++            let image = button.child()?.downcast::<gtk4::Image>().ok()?;
++            let provider = gtk4::CssProvider::new();
++            image
++                .style_context()
++                .add_provider(&provider, gtk4::STYLE_PROVIDER_PRIORITY_USER + 11);
++            Some((item.downgrade(), provider, Cell::new(1.0_f64)))
++        })
++        .collect();
++    let icons = Rc::new(icons);
++    let pointer_x = Rc::new(Cell::new(None::<f64>));
++    let left_at = Rc::new(Cell::new(0));
++    let animating = Rc::new(Cell::new(false));
++
++    // Coalesce motion and crossing events into one update per rendered frame.
++    // A short leave grace keeps surface crossings during reveal from briefly
++    // dropping the scale. The icon eases from its current size on each frame.
++    let motion = gtk4::EventControllerMotion::new();
++    motion.set_propagation_phase(gtk4::PropagationPhase::Capture);
++    let update = Rc::new(
++        move |controller: &gtk4::EventControllerMotion, x: Option<f64>| {
++            if x.is_some() {
++                pointer_x.set(x);
++                left_at.set(0);
++            } else {
++                left_at.set(gtk4::glib::monotonic_time());
++            }
++            let Some(widget) = controller.widget() else {
++                return;
++            };
++            if animating.replace(true) {
++                return;
++            }
++
++            let icons = Rc::clone(&icons);
++            let pointer_x = Rc::clone(&pointer_x);
++            let left_at = Rc::clone(&left_at);
++            let animating = Rc::clone(&animating);
++            let frame_time = Cell::new(gtk4::glib::monotonic_time());
++            widget.add_tick_callback(move |_, _| {
++            let now = gtk4::glib::monotonic_time();
++            let elapsed = now - frame_time.replace(now);
++            let blend = 1.0 - (-(elapsed as f64).min(33_000.0) / 30_000.0).exp();
++            let leaving = left_at.get() != 0;
++            let grace = leaving && now - left_at.get() < 50_000;
++            let x = if leaving && !grace { None } else { pointer_x.get() };
++            let mut settled = true;
++
++            for (item, provider, current) in icons.iter() {
++                let Some(item) = item.upgrade() else {
++                    continue;
++                };
++                let allocation = item.allocation();
++                let width = f64::from(allocation.width().max(icon_px).max(1));
++                let center = f64::from(allocation.x()) + f64::from(allocation.width()) / 2.0;
++                let target = x.map_or(1.0, |x| {
++                    let distance = (x - center) / (width * FALLOFF_IN_ITEMS);
++                    1.0 + PEAK_GROWTH * (-0.5 * distance.powi(2)).exp()
++                });
++                let previous = current.get();
++                let scale = if (target - previous).abs() < 0.003 {
++                    target
++                } else {
++                    settled = false;
++                    previous + (target - previous) * blend
++                };
++                current.set(scale);
++
++                if (previous * 1000.0).round() != (scale * 1000.0).round() {
++                    let offset = (1.0 - scale) * f64::from(icon_px) / 2.0;
++                    provider.load_from_data(&format!(
++                        "image {{ transition: none; -gtk-icon-transform: translate(0px, {offset:.2}px) scale({scale:.3}); }}"
++                    ));
++                }
++            }
++
++            if settled && !grace {
++                animating.set(false);
++                return gtk4::glib::ControlFlow::Break;
++            }
++            gtk4::glib::ControlFlow::Continue
++        });
++        },
++    );
++    let enter = Rc::clone(&update);
++    motion.connect_enter(move |controller, x, _| enter(controller, Some(x)));
++    let moved = Rc::clone(&update);
++    motion.connect_motion(move |controller, x, _| moved(controller, Some(x)));
++    motion.connect_leave(move |controller| update(controller, None));
++    dock.add_controller(motion);
++}
++
+ /// Data indices of the pinned entries that render as `.pinned-item`
+ /// widgets, in visual order.
+diff --git a/src/ui/window.rs b/src/ui/window.rs
+index 6e8cf1c..f59eaaa 100644
+--- a/src/ui/window.rs
++++ b/src/ui/window.rs
+@@ -22,4 +22,5 @@ pub(crate) fn dock_close_request_response() -> gtk4::glib::Propagation {
+ pub(crate) fn setup_dock_window(win: &gtk4::ApplicationWindow, config: &DockConfig) {
+     win.connect_close_request(|_| dock_close_request_response());
++    win.add_css_class("dock-canvas");
+     win.init_layer_shell();
+     win.set_namespace(Some("nwg-dock-hyprland"));
