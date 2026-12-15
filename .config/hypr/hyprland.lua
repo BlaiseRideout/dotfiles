@@ -720,6 +720,11 @@ hl.on("hyprland.start", function()
         exec("for a in " .. home .. "/.local/libexec/hyprpolkitagent /usr/lib/hyprpolkitagent/hyprpolkitagent"
              .. " /usr/libexec/hyprpolkitagent; do [ -x \"$a\" ] && exec \"$a\"; done")
     end
+    -- The patched dock is installed by build/nwg-dock/build.sh on nhuto.
+    if succeeds([[test "$(hostname)" = nhuto && test -x "$HOME/.local/bin/nwg-dock"]]) then
+        exec([["$HOME/.local/bin/nwg-dock" -d -i 48 --mb 0 --hide-timeout 400 --launch-animation]]
+             .. [[ -s "$HOME/.dotfiles/.config/nwg-dock-hyprland/style.css"]])
+    end
     exec("hypridle")
     -- Holds an idle inhibitor during video calls, so they don't lock or blank the screens
     exec(hyprdir .. "/call-inhibit.sh")
@@ -861,6 +866,12 @@ hl.animation({ leaf = "workspaces",    enabled = true, speed = 1.94, bezier = "a
 hl.animation({ leaf = "workspacesIn",  enabled = true, speed = 1.21, bezier = "almostLinear", style = "slide" })
 hl.animation({ leaf = "workspacesOut", enabled = true, speed = 1.94, bezier = "almostLinear", style = "slide" })
 hl.animation({ leaf = "zoomFactor",    enabled = true, speed = 7,    bezier = "quick" })
+
+hl.layer_rule({
+    name = "nwg-dock-slide",
+    match = { namespace = "^nwg-dock-hyprland$" },
+    animation = "slide bottom",
+})
 
 
 ----------------------

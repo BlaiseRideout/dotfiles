@@ -15,3 +15,7 @@ type = "blaise/llama-meter:meter"
 [widget.zmk]
 scale = 1.0
 type = "blaise/zmk-battery:meter"
+
+# Hyprland starts nwg-dock on this host.
+[dock]
+enabled = false
