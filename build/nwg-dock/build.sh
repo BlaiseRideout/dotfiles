@@ -36,3 +36,4 @@ data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 install -Dm644 -t "$data_home/nwg-dock-hyprland/images" data/nwg-dock-hyprland/images/*.svg
 install -Dm644 -t "$data_home/nwg-dock-hyprland" data/nwg-dock-hyprland/{style.css,config.example.toml}
 install -Dm755 "$CARGO_TARGET_DIR/release/nwg-dock" "$HOME/.local/bin/nwg-dock"
+install -Dm644 /dev/null "$data_home/nwg-dock-hyprland/session-control"

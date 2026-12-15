@@ -1,0 +1,175 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -16,4 +16,5 @@
+ mod monitor;
+ mod rebuild;
++mod session_control;
+ mod state;
+ mod ui;
+@@ -251,5 +252,9 @@
+
+     for dock in per_monitor.borrow().iter() {
+-        dock.win.present();
++        if params.config.autohide && session_control::enabled() {
++            WidgetExt::realize(&dock.win);
++        } else {
++            dock.win.present();
++        }
+     }
+
+--- a/src/listeners.rs
++++ b/src/listeners.rs
+@@ -515,6 +515,11 @@
+         log::info!("Creating dock window for new monitor: {name}");
+         let dock = dock_windows::create_single_dock_window(app, name, gdk_mon, config);
+-        dock.win.present();
+-        if config.autohide {
++        let start_hidden = config.autohide && crate::session_control::enabled();
++        if start_hidden {
++            WidgetExt::realize(&dock.win);
++        } else {
++            dock.win.present();
++        }
++        if config.autohide && !start_hidden {
+             let win = dock.win.clone();
+             glib::timeout_add_local_once(AUTOHIDE_INITIAL_DELAY, move || {
+--- a/src/monitor.rs
++++ b/src/monitor.rs
+@@ -65,5 +65,8 @@
+     log_unknown_output: bool,
+ ) -> Vec<(String, gdk::Monitor)> {
+-    let output_map = map_outputs_by_connector();
++    let mut output_map = map_outputs_by_connector();
++    if let Some(excluded) = crate::session_control::excluded_output() {
++        output_map.remove(&excluded);
++    }
+     if !config.output.is_empty() {
+         if let Some(mon) = output_map.get(&config.output) {
+--- /dev/null
++++ b/src/session_control.rs
+@@ -0,0 +1,34 @@
++//! Optional session controls for the Hyprland dock. The session publishes
++//! these files atomically in a private runtime directory.
++use serde::Deserialize;
++use std::path::PathBuf;
++use std::time::{SystemTime, UNIX_EPOCH};
++
++pub(crate) fn enabled() -> bool {
++    std::env::var_os("NWG_DOCK_CONTROL_DIR").is_some()
++}
++
++fn read<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
++    let dir = std::env::var_os("NWG_DOCK_CONTROL_DIR")?;
++    let data = std::fs::read(PathBuf::from(dir).join(name)).ok()?;
++    serde_json::from_slice(&data).ok()
++}
++
++pub(crate) fn excluded_output() -> Option<String> {
++    read("excluded-output.json")
++}
++
++#[derive(Deserialize)]
++struct Peek {
++    output: String,
++    expires: f64,
++}
++
++pub(crate) fn peek_output() -> Option<String> {
++    let peek: Peek = read("peek.json")?;
++    let now = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .ok()?
++        .as_secs_f64();
++    (now < peek.expires).then_some(peek.output)
++}
+--- a/src/ui/hotspot/cursor_poller.rs
++++ b/src/ui/hotspot/cursor_poller.rs
+@@ -54,4 +54,7 @@
+     ));
+
++    let mut peeking = false;
++    let mut wait_for_edge_exit = false;
++
+     glib::timeout_add_local(
+         std::time::Duration::from_millis(CURSOR_POLL_INTERVAL_MS),
+@@ -105,5 +108,54 @@
+                 }
+             }
+-            let monitors = cached_monitors.borrow();
++            let cached = cached_monitors.borrow();
++            let excluded = crate::session_control::excluded_output();
++            let allowed;
++            let monitors = if let Some(excluded) = excluded.as_deref() {
++                // Hide immediately. Monitor reconciliation also removes the
++                // window so hotplug and late redraws cannot bring it back.
++                for dock in docks
++                    .borrow()
++                    .iter()
++                    .filter(|dock| dock.output_name == excluded)
++                {
++                    dock.win.set_visible(false);
++                }
++                allowed = cached
++                    .iter()
++                    .filter(|mon| mon.name != excluded)
++                    .cloned()
++                    .collect::<Vec<_>>();
++                allowed.as_slice()
++            } else {
++                cached.as_slice()
++            };
++            if let Some(output) = crate::session_control::peek_output()
++                .filter(|name| monitors.iter().any(|monitor| monitor.name == *name))
++            {
++                let visible_on_output = docks
++                    .borrow()
++                    .iter()
++                    .any(|dock| dock.output_name == output && dock.win.is_visible());
++                if !visible_on_output {
++                    show_on_monitor_only_by_name(&docks, &output);
++                }
++                peeking = true;
++                *left_at.borrow_mut() = None;
++                return glib::ControlFlow::Continue;
++            }
++            if peeking {
++                for dock in docks.borrow().iter() {
++                    dock.win.set_visible(false);
++                }
++                peeking = false;
++                wait_for_edge_exit = true;
++            }
++            if wait_for_edge_exit {
++                if is_cursor_at_edge(&cursor, monitors, position) {
++                    return glib::ControlFlow::Continue;
++                }
++                wait_for_edge_exit = false;
++                *edge_since.borrow_mut() = None;
++            }
+
+             let any_visible = docks.borrow().iter().any(|d| d.win.is_visible());
+@@ -111,5 +163,5 @@
+             let ctx = PollContext {
+                 cursor: &cursor,
+-                monitors: &monitors,
++                monitors,
+                 position,
+                 docks: &docks,
+--- a/src/ui/hotspot/mod.rs
++++ b/src/ui/hotspot/mod.rs
+@@ -54,9 +54,11 @@
+     // have committed a frame and the set_visible(false) can race with
+     // the initial map event.
+-    for dock in per_monitor.borrow().iter() {
+-        let win = dock.win.clone();
+-        glib::timeout_add_local_once(crate::listeners::AUTOHIDE_INITIAL_DELAY, move || {
+-            win.set_visible(false);
+-        });
++    if !crate::session_control::enabled() {
++        for dock in per_monitor.borrow().iter() {
++            let win = dock.win.clone();
++            glib::timeout_add_local_once(crate::listeners::AUTOHIDE_INITIAL_DELAY, move || {
++                win.set_visible(false);
++            });
++        }
+     }
