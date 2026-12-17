@@ -724,7 +724,11 @@ hl.on("hyprland.start", function()
     end
     -- The patched dock is installed by build/nwg-dock/build.sh on nhuto.
     if succeeds([[test "$(hostname)" = nhuto && test -x "$HOME/.local/bin/nwg-dock"]]) then
-        exec([["$HOME/.local/bin/nwg-dock" -d -i 48 --mb 0 --hide-timeout 400 --launch-animation]]
+        -- Visible whenever the focused screen's workspace is empty, as Noctalia's smart
+        -- dock was: dock-empty-reveal.py feeds the dock's peek file (session-control.patch).
+        exec([[d="${XDG_RUNTIME_DIR}/nwg-dock-nhuto"; mkdir -p "$d"; export NWG_DOCK_CONTROL_DIR="$d"; ]]
+             .. [["$HOME/.dotfiles/.config/hypr/dock-empty-reveal.py" & ]]
+             .. [[exec "$HOME/.local/bin/nwg-dock" -d -i 48 --mb 0 --hide-timeout 400 --launch-animation]]
              .. [[ -s "$HOME/.dotfiles/.config/nwg-dock-hyprland/style.css"]])
     end
     exec("hypridle")
