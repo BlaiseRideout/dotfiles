@@ -5,7 +5,7 @@
 # Nix instead, see home/hosts/nhuto-Mint.nix.
 { dotfilesLink, ... }:
 {
-  imports = [ ./zoom.nix ];
+  imports = [ ./zoom.nix ./krita.nix ];
   dotfiles.configDirs = [ "hypr" "fuzzel" ];
 
   # FSearch's look, in the sandbox config dir of its Flatpak so only it gets it

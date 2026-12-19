@@ -5,7 +5,7 @@
 # drivers on a non-NixOS system.
 { pkgs, dotfilesLink, ... }:
 {
-  imports = [ ./zoom.nix ];
+  imports = [ ./zoom.nix ./krita.nix ];
   dotfiles.configDirs = [
     "sway"
     "waybar"
