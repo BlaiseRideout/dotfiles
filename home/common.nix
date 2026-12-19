@@ -103,6 +103,8 @@
   # (e.g. a gitignored file linked from hosts/<host>.nix)
   xdg.configFile."environment.d/ssh-agent.conf".source =
     dotfilesLink ".config/environment.d/ssh-agent.conf";
+  xdg.configFile."environment.d/wayland-native.conf".source =
+    dotfilesLink ".config/environment.d/wayland-native.conf";
 
   # User units are linked rather than generated, so they can still be edited
   # in place (then `systemctl --user daemon-reload`). The wants link enables it.

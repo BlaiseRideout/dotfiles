@@ -692,6 +692,11 @@ end
 -- .config/environment.d/qt-theme.conf says, for the same reason as above.
 hl.env("QT_STYLE_OVERRIDE", "kvantum")
 
+-- Apps with native Wayland support use it, with X11 as the fallback, as
+-- .config/environment.d/wayland-native.conf says, for the same reason as above
+hl.env("QT_QPA_PLATFORM", "wayland;xcb")
+hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
+
 local function exec(cmd) hl.exec_cmd(cmd) end
 
 hl.on("hyprland.start", function()
