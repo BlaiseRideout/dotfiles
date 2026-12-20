@@ -162,6 +162,7 @@
         - kvantum-qt5
         - tailscale
         - npm
+        - sshpass
 
     sway_packages:
       apt:
