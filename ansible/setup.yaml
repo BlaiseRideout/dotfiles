@@ -161,6 +161,7 @@
         - kvantum           # the Orchis Qt theme's engine (Qt 6)
         - kvantum-qt5
         - tailscale
+        - npm
 
     sway_packages:
       apt:
