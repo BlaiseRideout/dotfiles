@@ -43,6 +43,12 @@
           modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/nhuto.nix ];
         };
 
+        # Second desktop on CachyOS: the programs come from its packages
+        "blaise@oeuhnt" = mkHome {
+          username = "blaise";
+          modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/nhuto.nix ];
+        };
+
         # Yoga Book 9i (13IMU9) on CachyOS: the desktop's Hyprland + Noctalia
         # setup (sway.nix too, for the scripts, kitty and fonts it shares),
         # without the llama.cpp server

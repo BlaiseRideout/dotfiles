@@ -42,7 +42,7 @@
     desktop: sway          # sway | openbox
     # Hyprland next to Sway. apt: from Nix, with build/hyprland/system-setup.sh
     # (home/hosts/nhuto-Mint.nix); pacman: the distro's packages.
-    hyprland: "{{ ansible_facts['hostname'] in ['nhuto', 'nhuto-Mint', 'yoga-linux'] }}"
+    hyprland: "{{ ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'nhuto-Mint', 'yoga-linux'] }}"
     # apt only: build Sway 1.11 + Waybar into ~/.local/opt, as NVIDIA needs
     # newer than Ubuntu's. A workaround for nhuto-Mint (the desktop on Mint).
     build_sway: "{{ ansible_facts['hostname'] == 'nhuto-Mint' }}"
@@ -50,7 +50,7 @@
     # tray features bar.jsonc uses); on apt it needs build_sway's Wayland
     build_waybar: "{{ build_sway | bool or pkg_mgr == 'pacman' }}"
     # CachyOS shell and its flat Dropbox/Discord tray adapter.
-    noctalia: "{{ ansible_facts['hostname'] in ['nhuto', 'yoga-linux'] and pkg_mgr == 'pacman' and hyprland | bool }}"
+    noctalia: "{{ ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'yoga-linux'] and pkg_mgr == 'pacman' and hyprland | bool }}"
     # GIMP, Spotify, VS Code, Discord, etc. (see below). Off on uhnet, a server.
     apps: "{{ ansible_facts['hostname'] != 'uhnet' }}"
     # Openbox only: nm-applet. uhnet has a static IP from a network config file instead.
@@ -58,7 +58,7 @@
     # llama.cpp from llama.app's prebuilt binaries (CUDA here), for llama-serve.service
     # (home/hosts/nhuto.nix). Installed once; -e llama_update=true fetches the latest,
     # or -e llama_version=b12019 a given build.
-    llama: "{{ ansible_facts['hostname'] in ['nhuto', 'nhuto-Mint'] }}"
+    llama: "{{ ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'nhuto-Mint'] }}"
     llama_update: false
     llama_version: ""
     # T3 Code's AppImage from GitHub releases into ~/.local/bin/t3code (x86_64, with
