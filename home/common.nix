@@ -10,7 +10,7 @@
   # targets.genericLinux is left off: it adds an environment.d file changing
   # XDG_DATA_DIRS and locale paths for the whole session, plus a GPU-driver shim,
   # which only matter for graphical programs from Nix; those come from the
-  # distro (except on nhuto-Mint, see home/hosts/nhuto-Mint.nix).
+  # distro.
 
   programs.home-manager.enable = true;
   programs.man.enable = false;   # keep the system man, not a Nix copy in front of it
@@ -60,7 +60,7 @@
 
   # Own names for the user dirs instead of xdg-user-dirs' capitalized defaults.
   # Templates and Public are unused: pointing them at $HOME is how xdg-user-dirs
-  # says "none", and creates nothing. nhuto and nhuto-Mint have the rest as links
+  # says "none", and creates nothing. nhuto has the rest as links
   # into /mnt/files, made by hand; createDirectories skips anything that is
   # already a link, so only the other machines get real folders.
   xdg.userDirs = {

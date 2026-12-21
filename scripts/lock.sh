@@ -64,14 +64,10 @@ outputs() {
   fi
 }
 
-# Hyprland: hyprlock (~/.config/hypr/hyprlock.conf). Nix's hyprlock (nhuto-Mint)
-# can only authenticate once build/hyprland/system-setup.sh has given it a PAM
-# service; swaylock below until then. A distro's hyprlock brings its own.
+# Hyprland: hyprlock (~/.config/hypr/hyprlock.conf), the distro's with its own PAM
+# service; swaylock below where it isn't installed.
 hyprlock_ready() {
-  local bin
-  bin=$(command -v hyprlock) || return 1
-  [[ $(readlink -f "$bin") == /nix/store/* ]] || return 0
-  [[ -e /etc/pam.d/hyprlock && -x /run/wrappers/bin/unix_chkpwd ]]
+  command -v hyprlock >/dev/null
 }
 is_yoga_book() {
   [[ $(< /sys/class/dmi/id/product_version) == *"Yoga Book 9"* ]] 2>/dev/null

@@ -1,8 +1,7 @@
 # Machines running the Sway desktop (desktop and laptop).
-# Sway itself, Waybar and the other graphical programs come from the distro
-# (or, on nhuto-Mint, the self-built prefixes in ~/.local/opt; see
-# ansible/setup.yaml): Nix-built GUI programs can't find the NVIDIA/Mesa
-# drivers on a non-NixOS system.
+# Sway itself, Waybar (on pacman built into ~/.local/opt/waybar; see
+# ansible/setup.yaml) and the other graphical programs come from the distro:
+# Nix-built GUI programs can't find the NVIDIA/Mesa drivers on a non-NixOS system.
 { pkgs, dotfilesLink, ... }:
 {
   imports = [ ./zoom.nix ];

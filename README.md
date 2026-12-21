@@ -10,23 +10,21 @@ New machine (Linux Mint / Ubuntu, or CachyOS / Arch):
     git clone --recursive https://github.com/BlaiseRideout/dotfiles.git ~/.dotfiles
     cd ~/.dotfiles/ansible
     ansible-playbook setup.yaml                      # Hyprland + Noctalia, Sway as the fallback (apt: Sway only)
-    ansible-playbook setup.yaml -e hyprland=false    # Sway only (Hyprland is the default on pacman and nhuto-Mint)
+    ansible-playbook setup.yaml -e hyprland=false    # Sway only (Hyprland is the default on pacman)
     ansible-playbook setup.yaml -e desktop=openbox   # Openbox + tint2
     ansible-playbook setup.yaml -e apps=false        # skip the desktop apps (GIMP, Spotify, VS Code, ...)
-    ansible-playbook setup.yaml -e build_sway=true   # apt: self-built Sway 1.11 + Waybar (default on nhuto-Mint)
 
 This installs the distro's packages (apt or pacman, whichever is there), Nix
 and the Home Manager config for this machine (`<user>@<hostname>` in
-`flake.nix`, or `-e hm_config=<name>`). The Ubuntu workarounds (Hyprland from
-Nix, the self-built Sway) are only on by default for nhuto-Mint.
+`flake.nix`, else its generic `laptop` config, or `-e hm_config=<name>`).
 
 Layout:
 
 - `flake.nix`: one Home Manager config per machine
 - `home/common.nix`: every machine (shell, vim/nvim, tmux, powerline, ssh, scripts)
 - `home/sway.nix`, `home/hyprland.nix`, `home/openbox.nix`: per desktop
-- `home/hosts/<hostname>.nix`: per machine (`nhuto-Mint.nix` holds the Ubuntu workarounds)
-- `build/`: the self-built Sway 1.11 and Waybar, and the Nix Hyprland session (Mint only)
+- `home/hosts/<hostname>.nix`: per machine
+- `build/`: the self-built Waybar (pacman) and nwg-dock
 - `ansible/setup.yaml`: system setup
 - `csp/`: Clip Studio Paint under Wine (Bottles), `home/csp.nix` and the `csp` role
 

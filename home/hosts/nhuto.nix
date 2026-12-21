@@ -1,5 +1,4 @@
-# The desktop (RTX 4080, local LLM server), whatever the distro: imported by
-# nhuto-Mint.nix (Linux Mint) and used as is by the CachyOS install.
+# The desktop (RTX 4080, local LLM server) on CachyOS.
 { dotfilesLink, ... }:
 {
   imports = [ ../noctalia.nix ../llama-utils.nix ../gdrive-sync.nix ../holo-wallpapers.nix ../flatpak-nvidia-sync.nix ];

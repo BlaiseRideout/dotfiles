@@ -10,17 +10,16 @@
 #   ansible-playbook setup.yaml                        # Hyprland + Noctalia (Sway as the fallback; apt: Sway only)
 #   ansible-playbook setup.yaml -e desktop=openbox     # Openbox + tint2 machine
 #   ansible-playbook setup.yaml -e apps=false          # skip the desktop apps (already the default on uhnet)
-#   ansible-playbook setup.yaml -e hyprland=false      # Sway only (Hyprland is the default on pacman and on nhuto-Mint)
+#   ansible-playbook setup.yaml -e hyprland=false      # Sway only (Hyprland is the default on pacman)
 #   (on yoga-linux the Yoga Book 9i extras are in yoga/ansible/yoga.yaml, which this playbook includes)
-#   ansible-playbook setup.yaml -e build_sway=true     # apt: self-built Sway 1.11 + Waybar (default on nhuto-Mint; Waybar is built on pacman too)
-#   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto, nhuto-Mint)
+#   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto)
 #   ansible-playbook setup.yaml -e t3code_update=true  # update the T3 Code AppImage (installed once, with the desktop apps)
 #
-# Tags, to run or skip a section (--tags yoga, --skip-tags gaming,sway-build):
+# Tags, to run or skip a section (--tags yoga, --skip-tags gaming,waybar):
 #   packages    the system package installs/upgrade (and the Yoga's, which are one pacman call)
 #   yoga        everything in yoga/ansible/yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
 #   gaming      Steam (desktops and the Yoga)   greeter     the login screens (nhuto's, oeuhnt's and the Yoga's)
-#   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
+#   secureboot  Yoga Book Secure Boot tools     waybar      the self-built Waybar (pacman)
 #   nix         Nix, flakes and the Home Manager switch
 #   nwg-dock    the desktops' patched dock (build/nwg-dock)
 #   deluge      the Deluge GTK patches and their pacman hook (patches/deluge; pacman only, also under packages)
@@ -42,16 +41,12 @@
   vars:
     desktop: sway          # sway | openbox (sway: Hyprland + Noctalia, with Sway as the fallback session)
     # Hyprland next to Sway, the daily session: by default on every pacman machine with
-    # desktop=sway, known or not. pacman: the distro's packages. apt: from Nix, with
-    # build/hyprland/system-setup.sh (home/hosts/nhuto-Mint.nix), so only nhuto-Mint by
-    # default, as it needs that host's driver hash; elsewhere -e hyprland=true and a host module like it.
-    hyprland: "{{ desktop == 'sway' and (pkg_mgr == 'pacman' or ansible_facts['hostname'] == 'nhuto-Mint') }}"
-    # apt only: build Sway 1.11 + Waybar into ~/.local/opt, as NVIDIA needs
-    # newer than Ubuntu's. A workaround for nhuto-Mint (the desktop on Mint).
-    build_sway: "{{ ansible_facts['hostname'] == 'nhuto-Mint' }}"
-    # Build Waybar from waybar_version: everywhere on pacman (Arch's 0.15.0 lacks the
-    # tray features bar.jsonc uses); on apt it needs build_sway's Wayland
-    build_waybar: "{{ build_sway | bool or pkg_mgr == 'pacman' }}"
+    # desktop=sway, known or not (the distro's packages). apt machines get Sway only:
+    # Ubuntu and Mint have no Hyprland package.
+    hyprland: "{{ desktop == 'sway' and pkg_mgr == 'pacman' }}"
+    # Build Waybar from waybar_version, on pacman (Arch's 0.15.0 lacks the tray features
+    # bar.jsonc uses). apt machines use the distro's.
+    build_waybar: "{{ pkg_mgr == 'pacman' }}"
     # CachyOS shell and its flat Dropbox/Discord tray adapter: wherever Hyprland comes
     # from the distro (pacman).
     noctalia: "{{ pkg_mgr == 'pacman' and hyprland | bool }}"
@@ -62,7 +57,7 @@
     # llama.cpp from llama.app's prebuilt binaries (CUDA here), for llama-serve.service
     # (home/hosts/nhuto.nix). Installed once; -e llama_update=true fetches the latest,
     # or -e llama_version=b12019 a given build.
-    llama: "{{ ansible_facts['hostname'] in ['nhuto', 'nhuto-Mint'] }}"
+    llama: "{{ ansible_facts['hostname'] == 'nhuto' }}"
     llama_update: false
     llama_version: ""
     # Steam and CachyOS's gaming set on the desktops that aren't the Yoga (which has its
@@ -90,14 +85,6 @@
     nix: /nix/var/nix/profiles/default/bin/nix
     pkg_mgr: "{{ ansible_facts['pkg_mgr'] }}"   # apt | pacman
 
-    # Pinned sources for the self-built Sway (see build/sway/build.sh)
-    sway_src: "{{ ansible_facts['env']['HOME'] }}/.local/src/sway-1.11"
-    sway_sources:
-      - { name: wayland,  repo: "https://gitlab.freedesktop.org/wayland/wayland.git",  version: "1.24.0" }
-      - { name: libinput, repo: "https://gitlab.freedesktop.org/libinput/libinput.git", version: "1.26.2" }
-      - { name: pixman,   repo: "https://gitlab.freedesktop.org/pixman/pixman.git",    version: "pixman-0.46.4" }
-      - { name: wlroots,  repo: "https://gitlab.freedesktop.org/wlroots/wlroots.git",  version: "0.19.3" }
-      - { name: sway,     repo: "https://github.com/swaywm/sway.git",                  version: "1.11" }
     # Unreleased master plus the tray icon wildcard patch (the fork's tray-icons-glob
     # branch), for the tray ignore-list and custom icons (see build/waybar/build.sh)
     waybar_repo: https://github.com/BlaiseRideout/Waybar.git
@@ -205,7 +192,7 @@
         - nautilus          # the default file manager (inode/directory)
       pacman:
         - sway
-        - waybar            # self-built on Mint
+        - waybar            # its libraries for the self-built one (build_waybar)
         - xorg-xwayland
         - kanshi
         - mako
@@ -341,58 +328,11 @@
     # https://www.spotify.com/download/linux/ when apt reports NO_PUBKEY
     spotify_key: https://download.spotify.com/debian/pubkey_5384CE82BA52C83A.gpg
 
-    # apt only: for build/sway/build.sh and build/waybar/build.sh
-    # pacman: for build/waybar/build.sh; the waybar package brings its libraries
+    # For build/waybar/build.sh; the waybar package brings its libraries
     waybar_build_packages:
       - meson
       - ninja
       - glib2-devel      # gdbus-codegen
-
-    build_packages:
-      - meson
-      - ninja-build
-      - cmake
-      - pkg-config
-      - scdoc
-      - hwdata
-      - wayland-protocols
-      - libffi-dev
-      - libexpat1-dev
-      - libxml2-dev
-      - libdrm-dev
-      - libgbm-dev
-      - libegl-dev
-      - libgles-dev
-      - libseat-dev
-      - libdisplay-info-dev
-      - libliftoff-dev
-      - libxkbcommon-dev
-      - libpixman-1-dev
-      - libpango1.0-dev
-      - libcairo2-dev
-      - libgdk-pixbuf-2.0-dev
-      - libjson-c-dev
-      - libpcre2-dev
-      - liblcms2-dev
-      - libsystemd-dev
-      - libudev-dev
-      - libevdev-dev
-      - libmtdev-dev
-      - libwacom-dev
-      - libxcb1-dev
-      - libxcb-composite0-dev
-      - libxcb-ewmh-dev
-      - libxcb-icccm4-dev
-      - libxcb-render0-dev
-      - libxcb-res0-dev
-      - libxcb-xfixes0-dev
-      # Waybar
-      - libgtkmm-3.0-dev
-      - libjsoncpp-dev
-      - libsigc++-2.0-dev
-      - libdbusmenu-gtk3-dev
-      - libpulse-dev
-      - libxkbregistry-dev
 
     packages: >-
       {{ base_packages[pkg_mgr]
@@ -400,7 +340,6 @@
          + (nm_applet_packages[pkg_mgr] if desktop == 'openbox' and nm_applet | bool else [])
          + (hyprland_packages if hyprland | bool and pkg_mgr == 'pacman' else [])
          + (noctalia_packages if noctalia | bool else [])
-         + (build_packages if build_sway | bool and pkg_mgr == 'apt' else [])
          + (waybar_build_packages if build_waybar | bool and pkg_mgr == 'pacman' else [])
          + (app_packages.pacman if apps | bool and pkg_mgr == 'pacman' else []) }}
 
@@ -412,12 +351,12 @@
           - desktop in ['sway', 'openbox']
           - pkg_mgr in ['apt', 'pacman']
           - not (noctalia | bool and (pkg_mgr != 'pacman' or not hyprland | bool))
-          - not (build_sway | bool and pkg_mgr != 'apt')
-          - not (build_waybar | bool and pkg_mgr == 'apt' and not build_sway | bool)
+          - not (hyprland | bool and pkg_mgr != 'pacman')
+          - not (build_waybar | bool and pkg_mgr != 'pacman')
         fail_msg: >-
           desktop must be sway or openbox (not {{ desktop }}), the package
-          manager apt or pacman (not {{ pkg_mgr }}), build_sway is for apt only, and on
-          apt build_waybar needs build_sway; noctalia needs pacman and hyprland=true
+          manager apt or pacman (not {{ pkg_mgr }}); hyprland, noctalia and
+          build_waybar need pacman, and noctalia needs hyprland=true
 
     # --- System (root) ---------------------------------------------------------
 
@@ -1200,19 +1139,6 @@
       ansible.builtin.include_tasks: ../vendor/llama-utils/ansible/server.yaml
       when: llama | bool
 
-    # --- Hyprland from Nix (apt, hyprland=true) -----------------------------------
-    # Hyprland and its apps come from Nix (home/hosts/nhuto-Mint.nix). The script links the
-    # GPU drivers for Nix programs and adds the login session and hyprlock's PAM
-    # setup; rerun it after an NVIDIA update. On pacman the packages above bring
-    # all of that.
-    - name: Set up the Hyprland session
-      when: hyprland | bool and pkg_mgr == 'apt'
-      become: true
-      ansible.builtin.command: "{{ dotfiles }}/build/hyprland/system-setup.sh"
-      environment:
-        SUDO_USER: "{{ ansible_facts['user_id'] }}"
-      changed_when: true
-
     # --- GTK theme and icons ----------------------------------------------------------
     # Orchis-Pink-Dark into ~/.themes and Flatery-Pink-Dark into ~/.local/share/icons. The settings
     # files that select them, and the gtk-4.0 links for libadwaita apps, come from
@@ -1313,57 +1239,11 @@
         creates: "{{ ansible_facts['env']['HOME'] }}/.local/bin/sway_auto_floating"
       when: desktop == 'sway'
 
-    # --- Self-built Sway 1.11 (apt, build_sway=true) -------------------------------
-
-    - name: Build Sway 1.11
-      tags: [ sway-build ]
-      when: build_sway | bool
-      block:
-        - name: Fetch Sway sources
-          ansible.builtin.git:
-            repo: "{{ item.repo }}"
-            dest: "{{ sway_src }}/{{ item.name }}"
-            version: "{{ item.version }}"
-          loop: "{{ sway_sources }}"
-          loop_control:
-            label: "{{ item.name }} {{ item.version }}"
-          register: sway_git
-
-        - name: Check for built Sway
-          ansible.builtin.stat:
-            path: "{{ ansible_facts['env']['HOME'] }}/.local/opt/sway/bin/sway"
-          register: sway_built
-
-        - name: Build Sway (takes a few minutes)
-          ansible.builtin.command: "{{ dotfiles }}/build/sway/build.sh"
-          environment:
-            SRC: "{{ sway_src }}"
-          when: sway_git.changed or not sway_built.stat.exists
-
-        - name: Install the Sway NVIDIA launcher
-          ansible.builtin.copy:
-            src: "{{ dotfiles }}/build/sway/sway-nvidia"
-            dest: "{{ ansible_facts['env']['HOME'] }}/.local/opt/sway/bin/sway-nvidia"
-            mode: "0755"
-
-        - name: Add the login session
-          become: true
-          ansible.builtin.copy:
-            dest: /usr/share/wayland-sessions/sway-1.11-nvidia.desktop
-            mode: "0644"
-            content: |
-              [Desktop Entry]
-              Name=Sway 1.11 (NVIDIA)
-              Comment=Self-built Sway with explicit sync
-              Exec={{ ansible_facts['env']['HOME'] }}/.local/opt/sway/bin/sway-nvidia
-              Type=Application
-              DesktopNames=sway
-
     # --- Self-built Waybar (build_waybar=true) --------------------------------------
     # launch.sh prefers it over the system one
 
     - name: Build Waybar
-      tags: [ sway-build, waybar ]
+      tags: [ waybar ]
       when: build_waybar | bool
       block:
         # force: build.sh patches a source file, which git would otherwise refuse to overwrite
@@ -1399,7 +1279,6 @@
           register: waybar_stamp
           failed_when: false
 
-        # Rebuilt after a Sway rebuild too on apt: it links the Sway prefix's Wayland
         - name: Build Waybar
           ansible.builtin.command: "{{ dotfiles }}/build/waybar/build.sh"
           environment:
@@ -1408,7 +1287,6 @@
             waybar_want: "{{ waybar_head.stdout }} {{ waybar_build_script.stat.checksum }}"
           when: >-
             not waybar_built.stat.exists
-            or (sway_git.changed | default(false))
             or (waybar_stamp.content | default('') | b64decode | trim) != waybar_want
           register: waybar_build
 

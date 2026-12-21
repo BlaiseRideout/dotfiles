@@ -1,8 +1,7 @@
 # Hyprland's configs, on any distro: Hyprland itself, hyprpaper, hypridle,
 # hyprlock and the hyprtoolkit apps (.config/hypr), fuzzel as the launcher for
 # apps, commands and windows (.config/fuzzel), and the portal choice. The
-# programs come from the distro; on nhuto-Mint (Ubuntu has no Hyprland) from
-# Nix instead, see home/hosts/nhuto-Mint.nix.
+# programs come from the distro.
 { dotfilesLink, ... }:
 {
   imports = [ ./zoom.nix ];

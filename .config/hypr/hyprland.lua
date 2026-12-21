@@ -1,5 +1,4 @@
--- Hyprland config, ported from ~/.config/sway/config. On nhuto-Mint, Hyprland
--- comes from Nix and is "Hyprland (NVIDIA)" in GDM (build/hyprland/).
+-- Hyprland config, ported from ~/.config/sway/config.
 --
 -- Hyprland 0.57. Reference: the stubs in share/hypr/stubs/hl.meta.lua of the
 -- Hyprland install (~/.nix-profile or /usr) and https://wiki.hypr.land.
@@ -717,8 +716,7 @@ hl.on("hyprland.start", function()
 
     -- Noctalia (CachyOS's shell, .config/noctalia) is the bar, and also draws
     -- the wallpapers (wallpaper.toml), shows notifications and asks for admin
-    -- passwords. Without it (nhuto-Mint): hyprpaper, the Hypr polkit agent
-    -- (the distro's, or Nix's linked by home/hosts/nhuto-Mint.nix), and mako,
+    -- passwords. Without it: hyprpaper, the distro's Hypr polkit agent, and mako,
     -- which D-Bus starts on the first notification. No bar there.
     if yoga and succeeds("command -v noctalia") then
         exec([["$HOME/.dotfiles/build/nwg-dock/start-yoga.sh"]])
@@ -761,9 +759,7 @@ end)
 
 -- The cursor GTK apps use (gsettings' cursor-theme and cursor-size), for
 -- Hyprland's own cursor and the apps started from here (XWayland, Qt). Without
--- XCURSOR_THEME Hyprland falls back to its built-in cursor (also without
--- the right XCURSOR_PATH: build/hyprland/hyprland-session sets it for Nix's
--- Hyprland). Re-read on every
+-- XCURSOR_THEME Hyprland falls back to its built-in cursor. Re-read on every
 -- reload ($mod+Shift+r, or saving this file), so after changing the cursor in
 -- the GTK settings a reload applies it; apps already open keep the old one.
 local function gsetting(key)

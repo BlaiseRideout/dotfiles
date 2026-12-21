@@ -30,14 +30,7 @@
         };
     in {
       homeConfigurations = {
-        # Desktop on Linux Mint 22: Sway and Hyprland on NVIDIA, with the
-        # Ubuntu workarounds (home/hosts/nhuto-Mint.nix)
-        "blaise@nhuto-Mint" = mkHome {
-          username = "blaise";
-          modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/nhuto-Mint.nix ];
-        };
-
-        # The same desktop on CachyOS: the programs come from its packages
+        # The desktop on CachyOS: the programs come from its packages
         "blaise@nhuto" = mkHome {
           username = "blaise";
           modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/nhuto.nix ];

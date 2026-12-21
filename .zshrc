@@ -88,7 +88,7 @@ fi
 export LD_LIBRARY_PATH="/usr/local/lib"
 
 # fzf's key bindings and completion, from fzf itself (0.48+), else from
-# Ubuntu's package (0.44; nhuto-Mint gets a current fzf from Nix)
+# Ubuntu's package (0.44)
 if [[ -t 0 && -t 1 ]]; then
   if fzf --zsh >/dev/null 2>&1; then
     source <(fzf --zsh)
