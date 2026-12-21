@@ -19,7 +19,7 @@
 # Tags, to run or skip a section (--tags yoga, --skip-tags gaming,sway-build):
 #   packages    the system package installs/upgrade (and the Yoga's, which are one pacman call)
 #   yoga        everything in yoga/ansible/yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
-#   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's, oeuhnt's and the Yoga's)
+#   gaming      Steam (desktops and the Yoga)   greeter     the login screens (nhuto's, oeuhnt's and the Yoga's)
 #   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
 #   nix         Nix, flakes and the Home Manager switch
 #   nwg-dock    the desktops' patched dock (build/nwg-dock)
@@ -62,6 +62,9 @@
     llama: "{{ ansible_facts['hostname'] in ['nhuto', 'nhuto-Mint'] }}"
     llama_update: false
     llama_version: ""
+    # Steam and CachyOS's gaming set on the desktops that aren't the Yoga (which has its
+    # own, yoga.yaml's yoga_gaming); needs [multilib], on in CachyOS's pacman.conf.
+    gaming: "{{ ansible_facts['hostname'] in ['nhuto', 'oeuhnt'] and pkg_mgr == 'pacman' and apps | bool }}"
     # T3 Code's AppImage from GitHub releases into ~/.local/bin/t3code (x86_64, with
     # the desktop apps). Installed once; -e t3code_update=true fetches the latest.
     t3code_update: false
@@ -1149,6 +1152,34 @@
         apply:
           tags: [ yoga ]
       when: ansible_facts['hostname'] == 'yoga-linux'
+
+    # Steam (from [multilib]) and cachyos-gaming-meta: proton-cachyos-slr, wine-cachyos-opt,
+    # umu-launcher, winetricks, protontricks and the 32-bit libraries. Steam needs a 32-bit
+    # Vulkan driver (lib32-vulkan-driver): the lib32- twin of whichever NVIDIA utils package
+    # chwd installed (nvidia-utils on nhuto's open driver, nvidia-580xx-utils on oeuhnt's
+    # Pascal card), named so pacman doesn't pick a provider itself. No gamemode:
+    # cachyos-settings' game-performance wrapper does that job (as on the Yoga).
+    - name: Check that multilib is enabled (gaming)
+      tags: [ gaming ]
+      when: gaming | bool
+      ansible.builtin.command: grep -q '^\[multilib\]' /etc/pacman.conf
+      changed_when: false
+
+    - name: Find the installed NVIDIA driver package (gaming)
+      tags: [ gaming, packages ]
+      when: gaming | bool
+      ansible.builtin.shell: pacman -Qq | grep -Ex 'nvidia(-[0-9]+xx)?-utils' || true
+      register: gaming_nvidia
+      changed_when: false
+
+    - name: Install Steam and the gaming set
+      tags: [ gaming, packages ]
+      when: gaming | bool
+      become: true
+      community.general.pacman:
+        name: "{{ [ 'steam', 'cachyos-gaming-meta', 'gamescope', 'mangohud', 'lib32-mangohud' ]
+                  + (gaming_nvidia.stdout_lines | map('regex_replace', '^', 'lib32-') | list) }}"
+        state: present
 
     - name: Set up Clip Studio Paint under Wine
       ansible.builtin.import_role:
