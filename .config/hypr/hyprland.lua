@@ -163,8 +163,10 @@ do
     end
 end
 
--- Anything else (other desks): its preferred mode, placed to the right
-hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
+-- Anything else (other desks, oeuhnt's PG278QR): its native resolution at the highest
+-- refresh rate it offers there. "preferred" is the EDID's pick, often 60Hz (the PG278QR's,
+-- though it does 165). Placed to the right.
+hl.monitor({ output = "", mode = "highres", position = "auto", scale = "auto" })
 
 -- Inkwire's tablet monitor: flush under the bottom-right of the G95C (5120x1440 at 0x100,
 -- so 5120 - 2200 = 2920 across and 1540 down), keeping the G95C's centred dock clear and
