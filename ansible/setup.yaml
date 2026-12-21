@@ -34,8 +34,8 @@
 # upgrades the system (installing after a bare `pacman -Sy` risks a partial
 # upgrade).
 #
-# Home Manager uses the flake config named "<user>@<hostname>", or the one in
-# -e hm_config=<name> (e.g. laptop). See flake.nix.
+# Home Manager uses the flake config named "<user>@<hostname>" (or "laptop" where
+# flake.nix has none), or the one in -e hm_config=<name>. See flake.nix.
 
 - hosts: computers
   gather_subset: min   # all that is used: hostname, pkg_mgr, user_id, env, architecture
@@ -76,7 +76,11 @@
     # config; into ~/.local/share/icons like the Orchis and Flatery themes
     bibata_version: v2.0.7
     bibata_url: "https://github.com/ful1e5/Bibata_Cursor/releases/download/{{ bibata_version }}/Bibata-Modern-Ice.tar.xz"
-    hm_config: "{{ ansible_facts['user_id'] }}@{{ ansible_facts['hostname'] }}"
+    # This machine's flake config, or for a machine the flake doesn't name yet the generic
+    # "laptop" one (Hyprland + Noctalia, Sway as the fallback; no host module).
+    hm_host_config: "{{ ansible_facts['user_id'] }}@{{ ansible_facts['hostname'] }}"
+    hm_config: "{{ hm_host_config if lookup('ansible.builtin.file', playbook_dir ~ '/../flake.nix')
+                   is search('\"' ~ hm_host_config ~ '\" = mkHome') else 'laptop' }}"
     # true: skip the Home Manager switch (a Nix evaluation, the slowest task) when HEAD, the
     # tracked-file diff and hm_config match the last successful switch run with this. Off by
     # default, because a re-run then also repairs links and files changed outside the repo.
