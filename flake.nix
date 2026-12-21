@@ -43,10 +43,11 @@
           modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/nhuto.nix ];
         };
 
-        # Second desktop on CachyOS: the programs come from its packages
+        # Second desktop (GTX 1080) on CachyOS: the same Hyprland + Noctalia
+        # setup, as a llama.cpp client of nhuto (home/hosts/oeuhnt.nix)
         "blaise@oeuhnt" = mkHome {
           username = "blaise";
-          modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/nhuto.nix ];
+          modules = [ ./home/sway.nix ./home/hyprland.nix ./home/hosts/oeuhnt.nix ];
         };
 
         # Yoga Book 9i (13IMU9) on CachyOS: the desktop's Hyprland + Noctalia

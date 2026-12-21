@@ -10,7 +10,7 @@
 #   ansible-playbook setup.yaml                        # Sway machine
 #   ansible-playbook setup.yaml -e desktop=openbox     # Openbox + tint2 machine
 #   ansible-playbook setup.yaml -e apps=false          # skip the desktop apps (already the default on uhnet)
-#   ansible-playbook setup.yaml -e hyprland=true       # ...plus Hyprland (default on nhuto, nhuto-Mint, yoga-linux)
+#   ansible-playbook setup.yaml -e hyprland=true       # ...plus Hyprland (default on nhuto, oeuhnt, nhuto-Mint, yoga-linux)
 #   (on yoga-linux the Yoga Book 9i extras are in yoga/ansible/yoga.yaml, which this playbook includes)
 #   ansible-playbook setup.yaml -e build_sway=true     # apt: self-built Sway 1.11 + Waybar (default on nhuto-Mint; Waybar is built on pacman too)
 #   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto, nhuto-Mint)

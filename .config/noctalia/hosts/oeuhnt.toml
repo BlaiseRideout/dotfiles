@@ -1,0 +1,16 @@
+# The second desktop's bar extras, linked as ~/.config/noctalia/host.toml by
+# home/hosts/oeuhnt.nix: the ZMK battery meter (plugin in
+# ~/.local/share/noctalia/plugins). No llama.cpp meter, as this host is a
+# llama-utils client (the plugin is only linked on the server). Lists replace
+# the ones in dotfiles/ whole. Noctalia's own dock stays on: nwg-dock is nhuto's.
+
+[plugins]
+enabled = [ "blaise/bar-button", "blaise/media", "blaise/zmk-battery" ]
+
+[bar.default.monitor.primary]
+start = [ "launcher", "workspaces", "sysmon_2", "sysmon_gpu", "sysmon_cpu_temp", "sysmon_cpu", "sysmon_3", "zmk", "media_player" ]
+
+[widget.zmk]
+scale = 1.0
+type = "blaise/zmk-battery:meter"
+
