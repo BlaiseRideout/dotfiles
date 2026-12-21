@@ -1185,7 +1185,7 @@
       ansible.builtin.import_role:
         name: csp
       when:
-        - ansible_facts['hostname'] in ['nhuto', 'yoga-linux']
+        - ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'yoga-linux']
         - csp_enable | default(false) | bool
       tags: [csp]
 

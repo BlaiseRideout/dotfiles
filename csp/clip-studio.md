@@ -12,7 +12,7 @@ From `~/.dotfiles/ansible` in the logged-in desktop session, with CSP closed:
 ansible-playbook setup.yaml --tags csp -e csp_enable=true -e csp_install=true
 ```
 
-The playbook runs the same optional role on `yoga-linux` and `nhuto`. Omit
+The playbook runs the same optional role on `yoga-linux`, `nhuto` and `oeuhnt`. Omit
 `csp_install=true` to provision just the bottle and launcher. The role builds
 the two Wine DLL patches from the 11.20 sources, preserves the original DLLs
 next to the patched ones, and verifies the CSP 5.1.5 installer by checksum.
@@ -44,7 +44,7 @@ Hardware OpenGL/Vulkan is the default on both hosts. On nhuto's RTX 4080, ensure
 `org.freedesktop.Platform.GL.nvidia-<ver>` (+ `GL32`) matches the host kernel driver version
 (`/sys/module/nvidia/version`), otherwise Bottles silently falls back to Mesa `llvmpipe`.
 WebView2 logged Skia shader failures when the Try for free controls flickered or disappeared. On
-nhuto the role disables GPU rasterization inside WebView2 (`csp_webview_software_raster=true`),
+nhuto and oeuhnt (both NVIDIA) the role disables GPU rasterization inside WebView2 (`csp_webview_software_raster=true`),
 which allows the Doodle controls to render while the editor still uses NVIDIA. Yoga keeps the
 original WebView2 flags.
 
