@@ -19,7 +19,7 @@
 # Tags, to run or skip a section (--tags yoga, --skip-tags gaming,sway-build):
 #   packages    the system package installs/upgrade (and the Yoga's, which are one pacman call)
 #   yoga        everything in yoga/ansible/yoga.yaml; inside it: gaming, greeter, secureboot (--skip-tags gaming skips just that part)
-#   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's and the Yoga's)
+#   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's, oeuhnt's and the Yoga's)
 #   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
 #   nix         Nix, flakes and the Home Manager switch
 #   deluge      the Deluge GTK patches and their pacman hook (patches/deluge; pacman only, also under packages)
@@ -1052,6 +1052,55 @@
           width = 5120
           height = 1440
           refresh_rate = "Samsung Electric Company Odyssey G95C HNTY301994:240; AOC 24G15N AP15338Z04043:180"
+
+    # oeuhnt: CachyOS's greetd + noctalia-greeter, as yoga.yaml sets it up on the Yoga.
+    # Its installer also enabled ly (a console login on tty2, pulled in by the Sway
+    # choice); ly then owns the active VT and the greeter on tty1 never starts. Only
+    # disabled, not stopped, as the running session may be ly's. Applies at the next boot.
+    - name: Noctalia login screen (greetd) on oeuhnt
+      tags: [ greeter ]
+      when: noctalia | bool and pkg_mgr == 'pacman' and ansible_facts['hostname'] == 'oeuhnt'
+      become: true
+      block:
+        - name: Check that greetd runs the Noctalia greeter
+          ansible.builtin.command: grep -q noctalia-greeter-session /etc/greetd/config.toml
+          register: greetd_noctalia
+          changed_when: false
+          failed_when: greetd_noctalia.rc not in [0, 1, 2]
+
+        - name: Restore the packaged greetd config
+          when: greetd_noctalia.rc != 0
+          ansible.builtin.copy:
+            dest: /etc/greetd/config.toml
+            backup: true
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [terminal]
+              vt = 1
+
+              [default_session]
+              command = "/usr/bin/noctalia-greeter-session"
+              user = "greeter"
+
+        - name: Enable greetd as the display manager
+          ansible.builtin.systemd:
+            name: greetd.service
+            enabled: true
+
+        - name: Disable ly, which takes the console from the greeter
+          ansible.builtin.shell: |
+            set -eu
+            for u in /etc/systemd/system/*.wants/ly@*.service; do
+              [ -L "$u" ] || continue
+              systemctl disable "$(basename "$u")"
+              echo "disabled $(basename "$u")"
+            done
+          args:
+            executable: /bin/bash
+          register: ly_disable
+          changed_when: "'disabled' in ly_disable.stdout"
 
     # --- Yoga Book 9i (everything in yoga/ansible/yoga.yaml) -----------------------------
     - name: Set up the Yoga Book 9i
