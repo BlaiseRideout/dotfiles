@@ -22,6 +22,7 @@
 #   gaming      Yoga Book Steam + Bottles       greeter     the login screens (nhuto's, oeuhnt's and the Yoga's)
 #   secureboot  Yoga Book Secure Boot tools     sway-build  self-built Sway and Waybar (waybar: Waybar only)
 #   nix         Nix, flakes and the Home Manager switch
+#   nwg-dock    the desktops' patched dock (build/nwg-dock)
 #   deluge      the Deluge GTK patches and their pacman hook (patches/deluge; pacman only, also under packages)
 # Per-task timings print at the
 # end of every run (ansible.cfg, profile_tasks).
@@ -1052,6 +1053,34 @@
           width = 5120
           height = 1440
           refresh_rate = "Samsung Electric Company Odyssey G95C HNTY301994:240; AOC 24G15N AP15338Z04043:180"
+
+    # The patched nwg-dock (build/nwg-dock, a Rust build) for the desktops, which
+    # hyprland.lua starts in place of Noctalia's dock. Built once: rerun build.sh by
+    # hand after changing a patch. rust only where no cargo is around yet, as it
+    # conflicts with rustup.
+    - name: Build the patched nwg-dock
+      tags: [ nwg-dock ]
+      when: noctalia | bool and pkg_mgr == 'pacman' and ansible_facts['hostname'] in ['nhuto', 'oeuhnt']
+      block:
+        - name: Look for cargo
+          ansible.builtin.shell: command -v cargo || test -x "$HOME/.cargo/bin/cargo"
+          register: nwg_dock_cargo
+          changed_when: false
+          failed_when: false
+
+        - name: Install nwg-dock's build dependencies
+          become: true
+          community.general.pacman:
+            name: "{{ [ 'gtk4', 'gtk4-layer-shell', 'pkgconf', 'base-devel' ]
+                      + ([ 'rust' ] if nwg_dock_cargo.rc != 0 else []) }}"
+            state: present
+
+        - name: Build and install nwg-dock
+          ansible.builtin.command: "{{ playbook_dir }}/../build/nwg-dock/build.sh"
+          args:
+            creates: "{{ ansible_facts['env']['HOME'] }}/.local/bin/nwg-dock"
+          environment:
+            PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"
 
     # oeuhnt: CachyOS's greetd + noctalia-greeter, as yoga.yaml sets it up on the Yoga.
     # Its installer also enabled ly (a console login on tty2, pulled in by the Sway

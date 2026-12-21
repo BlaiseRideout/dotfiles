@@ -2,7 +2,7 @@
 # home/hosts/oeuhnt.nix: the ZMK battery meter (plugin in
 # ~/.local/share/noctalia/plugins). No llama.cpp meter, as this host is a
 # llama-utils client (the plugin is only linked on the server). Lists replace
-# the ones in dotfiles/ whole. Noctalia's own dock stays on: nwg-dock is nhuto's.
+# the ones in dotfiles/ whole.
 
 [plugins]
 enabled = [ "blaise/bar-button", "blaise/media", "blaise/zmk-battery" ]
@@ -14,3 +14,6 @@ start = [ "launcher", "workspaces", "sysmon_2", "sysmon_gpu", "sysmon_cpu_temp",
 scale = 1.0
 type = "blaise/zmk-battery:meter"
 
+# Hyprland starts nwg-dock on this host.
+[dock]
+enabled = false

@@ -727,8 +727,8 @@ hl.on("hyprland.start", function()
         exec("for a in " .. home .. "/.local/libexec/hyprpolkitagent /usr/lib/hyprpolkitagent/hyprpolkitagent"
              .. " /usr/libexec/hyprpolkitagent; do [ -x \"$a\" ] && exec \"$a\"; done")
     end
-    -- The patched dock is installed by build/nwg-dock/build.sh on nhuto.
-    if succeeds([[test "$(hostname)" = nhuto && test -x "$HOME/.local/bin/nwg-dock"]]) then
+    -- The patched dock is installed by build/nwg-dock/build.sh (Ansible) on the desktops.
+    if succeeds([[case "$(hostname)" in nhuto|oeuhnt) test -x "$HOME/.local/bin/nwg-dock";; *) false;; esac]]) then
         -- Visible whenever the focused screen's workspace is empty, as Noctalia's smart
         -- dock was: dock-empty-reveal.py feeds the dock's peek file (session-control.patch).
         exec([[d="${XDG_RUNTIME_DIR}/nwg-dock-nhuto"; mkdir -p "$d"; export NWG_DOCK_CONTROL_DIR="$d"; ]]
