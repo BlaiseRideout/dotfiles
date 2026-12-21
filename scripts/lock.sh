@@ -73,8 +73,11 @@ hyprlock_ready() {
   [[ $(readlink -f "$bin") == /nix/store/* ]] || return 0
   [[ -e /etc/pam.d/hyprlock && -x /run/wrappers/bin/unix_chkpwd ]]
 }
+is_yoga_book() {
+  [[ $(< /sys/class/dmi/id/product_version) == *"Yoga Book 9"* ]] 2>/dev/null
+}
 # Yoga Book 9i, two things hyprlock does not do right by itself. Yoga only (the check is the DMI
-# product version); everything else uses the stock config.
+# product version); everything else gets the per-output captures below.
 #  1. Its `path = screenshot` background comes out upside down on the top panel (mounted
 #     rotated 180 degrees, Hyprland transform 2): hyprlock does not undo the screencopy
 #     transform, so the blurred workspace behind the password box was flipped, and flashed
@@ -90,7 +93,7 @@ hyprlock_ready() {
 # Both work on a copy of hyprlock.conf in ~/.cache/hyprlock. Prints the config to use (or
 # nothing: use the stock one).
 yoga_lock_conf() {
-  [[ $(< /sys/class/dmi/id/product_version) == *"Yoga Book 9"* ]] || return 0
+  is_yoga_book || return 0
   command -v jq >/dev/null || return 0
   local dir=${XDG_CACHE_HOME:-$HOME/.cache}/hyprlock src=$HOME/.config/hypr/hyprlock.conf
   local conf=$dir/hyprlock.conf extra="" out png top bottom fields="" mons
@@ -165,9 +168,11 @@ if [[ -n $HYPRLAND_INSTANCE_SIGNATURE ]] && hyprlock_ready; then
       org.freedesktop.login1.Session SetLockedHint b "$1" >/dev/null 2>&1
   }
   args=()
-  if [[ $(hostname) == nhuto ]]; then
-    # Give each capture its own Wayland connection. A disappearing output can
+  if ! is_yoga_book; then
+    # Give each capture its own Wayland connection. A disappearing output (the
+    # TV toggling, a DisplayPort monitor dropping off as it sleeps) can
     # invalidate that connection without taking hyprlock or other captures down.
+    # Not on the Yoga, whose yoga_lock_conf captures its rotated panels itself.
     capture_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/hyprlock.XXXXXXXX") || exit 1
     trap 'rm -rf -- "$capture_dir"' EXIT
     conf=$capture_dir/hyprlock.conf
