@@ -58,7 +58,7 @@
     # llama.cpp from llama.app's prebuilt binaries (CUDA here), for llama-serve.service
     # (home/hosts/nhuto.nix). Installed once; -e llama_update=true fetches the latest,
     # or -e llama_version=b12019 a given build.
-    llama: "{{ ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'nhuto-Mint'] }}"
+    llama: "{{ ansible_facts['hostname'] in ['nhuto', 'nhuto-Mint'] }}"
     llama_update: false
     llama_version: ""
     # T3 Code's AppImage from GitHub releases into ~/.local/bin/t3code (x86_64, with
