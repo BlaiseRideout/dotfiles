@@ -9,8 +9,8 @@ New machine (Linux Mint / Ubuntu, or CachyOS / Arch):
     sudo pacman -S ansible git         # CachyOS / Arch
     git clone --recursive https://github.com/BlaiseRideout/dotfiles.git ~/.dotfiles
     cd ~/.dotfiles/ansible
-    ansible-playbook setup.yaml                      # Sway
-    ansible-playbook setup.yaml -e hyprland=true     # ...plus Hyprland (default on nhuto, nhuto-Mint)
+    ansible-playbook setup.yaml                      # Hyprland + Noctalia, Sway as the fallback (apt: Sway only)
+    ansible-playbook setup.yaml -e hyprland=false    # Sway only (Hyprland is the default on pacman and nhuto-Mint)
     ansible-playbook setup.yaml -e desktop=openbox   # Openbox + tint2
     ansible-playbook setup.yaml -e apps=false        # skip the desktop apps (GIMP, Spotify, VS Code, ...)
     ansible-playbook setup.yaml -e build_sway=true   # apt: self-built Sway 1.11 + Waybar (default on nhuto-Mint)
@@ -34,7 +34,7 @@ Linked files point into this checkout, so edits take effect without a rebuild.
 After changing a `.nix` file: `home-manager switch --flake ~/.dotfiles`
 (new files must be `git add`ed first, or Nix won't see them).
 
-On nhuto (CachyOS), Ansible also installs Noctalia and the Python dependencies
+On CachyOS / Arch, Ansible also installs Noctalia and the Python dependencies
 for its flat tray icons. The tray service starts in an active graphical session,
 or on the next graphical login. Use `-e noctalia=false` to skip this setup.
 The shared SSH agent starts after Home Manager links its unit.
