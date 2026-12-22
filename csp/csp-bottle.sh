@@ -23,9 +23,29 @@ want_flatpak() {
 }
 
 # Wine inside the Bottles sandbox cannot see the home directory. Give it read-only
-# access to ~/Downloads so the installer can be started from there.
+# access to ~/Downloads so the installer can be started from there, and read-write
+# access to the real user-dirs (~/documents, ~/images, ... are symlinks into /mnt/files,
+# so that has to be exposed too) so CSP can open/save there.
 sandbox_access() {
   flatpak override --user --filesystem=xdg-download:ro "$APP"
+  flatpak override --user --filesystem=/mnt/files --filesystem=~/Dropbox \
+      --filesystem=~/documents --filesystem=~/downloads --filesystem=~/images \
+      --filesystem=~/audio --filesystem=~/videos --filesystem=~/games "$APP"
+}
+
+# Point the bottle's Windows profile folders (Documents, Pictures, ...) at the real
+# user-dirs, so CSP's file dialogs start there. Existing non-empty folders are kept as *.bak.
+link_userdirs() { # bottle
+  local u=~/.var/app/$APP/data/bottles/bottles/$1/drive_c/users/${USER}
+  [ -d "$u" ] || { echo "no profile at $u" >&2; return 1; }
+  local pair name target
+  for pair in Documents:documents Downloads:downloads Pictures:images Music:audio Videos:videos; do
+    name=${pair%%:*} target=$HOME/${pair#*:}
+    [ -e "$target" ] || continue
+    [ -L "$u/$name" ] && { ln -sfn "$target" "$u/$name"; continue; }
+    rmdir "$u/$name" 2>/dev/null || mv "$u/$name" "$u/$name.bak"
+    ln -s "$target" "$u/$name"
+  done
 }
 
 # bottles-cli cannot fetch a named runner/DXVK/vkd3d (it falls back to its newest defaults),
@@ -76,8 +96,9 @@ make_bottle() { # name runner
 }
 
 case ${1:-} in
-  baseline) want_flatpak; sandbox_access; make_bottle "${2:-CSP-baseline}" "${3:-caffe-9.2}" ;;
-  wine11)   want_flatpak; sandbox_access; make_bottle "${2:-CSP-wine11}"   "${3:-kron4ek-wine-11.20-staging-amd64}" ;;
+  baseline) want_flatpak; sandbox_access; make_bottle "${2:-CSP-baseline}" "${3:-caffe-9.2}"; link_userdirs "${2:-CSP-baseline}" ;;
+  links)    link_userdirs "${2:-CSP-wine11}" ;;
+  wine11)   want_flatpak; sandbox_access; make_bottle "${2:-CSP-wine11}"   "${3:-kron4ek-wine-11.20-staging-amd64}"; link_userdirs "${2:-CSP-wine11}" ;;
   list-runners)
     f=$(ls ~/.var/app/$APP/data/bottles/temp/repositories/components/*/catalog.yml 2>/dev/null | head -1 || true)
     [ -n "$f" ] || { cli list components >/dev/null 2>&1 || true
