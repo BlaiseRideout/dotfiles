@@ -586,8 +586,19 @@ local function succeeds(cmd)
     return out == "ok"
 end
 
-local apps = {}
+local apps = {
+    t3code = {
+        class   = "com.t3tools.T3Code",
+        title   = "",
+        launch  = home .. "/.local/bin/t3code",
+        overlay = false,
+        installed = function()
+            return succeeds("test -x " .. home .. "/.local/bin/t3code")
+        end,
+    },
+}
 local pending_show = {}   -- apps launched by a toggle, to show once their window opens
+local pending_hide = {}   -- apps started at login, to hide once their window opens
 
 local function app_matches(app, w)
     if not app or not app.class then return false end
@@ -656,11 +667,35 @@ function scratch_toggle(name)
     end
 end
 
+-- For the tray icon (t3code-tray.py): show or focus, never hide
+function scratch_show(name)
+    local app = apps[name]
+    if not app or not app.installed() then return end
+    local w = find_window(app)
+    if not w then
+        pending_show[name] = true
+        hl.exec_cmd(app.launch)
+    elseif w.workspace and w.workspace.name == "special:" .. name then
+        show(name, w)
+    else
+        hl.dispatch(hl.dsp.focus({ window = sel(w) }))
+    end
+end
+
+function scratch_close(name)
+    local w = find_window(apps[name])
+    if w then hl.dispatch(hl.dsp.window.close({ window = sel(w) })) end
+end
+
 hl.on("window.open", function(w)
     for name, app in pairs(apps) do
         if pending_show[name] and app_matches(app, w) then
             pending_show[name] = nil
+            pending_hide[name] = nil
             show(name, w)
+        elseif pending_hide[name] and app_matches(app, w) then
+            pending_hide[name] = nil
+            hide(name, w)
         end
     end
 
@@ -761,6 +796,12 @@ hl.on("hyprland.start", function()
     exec("command -v mintupdate-launcher >/dev/null && exec mintupdate-launcher")   -- Mint's updates
     exec("udiskie --no-tray")
     exec(swaydir .. "/selection-to-clipboard.sh")
+    -- T3 Code starts hidden; its tray icon brings it up
+    if apps.t3code.installed() then
+        pending_hide.t3code = true
+        exec(apps.t3code.launch)
+        exec(hyprdir .. "/t3code-tray.py")
+    end
 end)
 
 
