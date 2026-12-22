@@ -682,6 +682,14 @@ function scratch_show(name)
     end
 end
 
+-- Hide T3 Code if it is the focused window; false if it isn't
+function hide_active_t3code()
+    local w = hl.get_active_window()
+    if not w or w.class ~= apps.t3code.class then return false end
+    hide("t3code", w)
+    return true
+end
+
 function scratch_close(name)
     local w = find_window(apps[name])
     if w then hl.dispatch(hl.dsp.window.close({ window = sel(w) })) end
@@ -717,7 +725,8 @@ hl.on("window.open", function(w)
     end
 end)
 
--- T3 Code's minimize button hides it (on Sway this needs t3code-minimize-hook.py)
+-- Hide T3 Code on a minimize request from a taskbar. Its own minimize button never
+-- gets here: Hyprland drops that request (xdg_toplevel.set_minimized)
 hl.on("window.minimize", function(w, minimized)
     if w and minimized and w.class == apps.t3code.class then
         hide("t3code", w)
@@ -1192,8 +1201,13 @@ hl.bind("CTRL + SHIFT + Escape", run(term .. " btop"))   -- task manager, like W
 bind("w", run([[command -v x-www-browser >/dev/null && exec x-www-browser; exec gtk-launch "$(xdg-settings get default-web-browser)"]]))
 bind("e", run("xdg-open ~"))   -- default folder handler (Nemo)
 bind("k", run("keepassxc"))
-bind("q", hl.dsp.window.close())
-bind("x", hl.dsp.window.close())
+-- T3 Code quits when its window closes, so these hide it instead (its tray icon's
+-- Quit and its own close button still quit)
+local function close_window()
+    if not hide_active_t3code() then hl.dispatch(hl.dsp.window.close()) end
+end
+bind("q", close_window)
+bind("x", close_window)
 -- Noctalia's launcher panel (apps; the same key again closes it) and run-launcher.sh (fuzzel) for commands
 local function fuzzel(cmd) return run("pkill -x fuzzel || " .. cmd) end
 -- yoga.launcher_cmd is set by the Yoga module on the Yoga Book (a launcher the on-screen
@@ -1295,13 +1309,17 @@ end)
 
 -- Scratchpad: a special workspace shown over the current one
 -- Toggles: a window in the scratchpad comes back to the workspace underneath, any other goes in
-bind("SHIFT + minus", run([[
+-- T3 Code goes to its own special workspace, where its tray icon and button look for it
+local scratchpad_move = run([[
   if [ "$(hyprctl -j activewindow | jq -r '.workspace.name')" = "special:scratchpad" ]; then
     ws=$(hyprctl -j monitors | jq '.[] | select(.focused) | .activeWorkspace.id')
     hyprctl -q dispatch "hl.dsp.window.move({ workspace = $ws })"
   else
     hyprctl -q dispatch 'hl.dsp.window.move({ workspace = "special:scratchpad", follow = false })'
-  fi]]))
+  fi]])
+bind("SHIFT + minus", function()
+    if not hide_active_t3code() then hl.dispatch(scratchpad_move) end
+end)
 bind("CTRL + minus",  hl.dsp.workspace.toggle_special("scratchpad"))
 -- Pick any window (scratchpad included) from a list
 bind("minus", function()   -- Noctalia's launcher, windows provider (fuzzel's list on the Yoga while its keyboard is up)
