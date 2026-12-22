@@ -1099,6 +1099,28 @@
           tags: [ yoga ]
       when: ansible_facts['hostname'] == 'yoga-linux'
 
+    # Start the login screen on plain Hyprland. A [session] default in greeter.toml (one
+    # was left on oeuhnt naming "Hyprland (uwsm-managed)") beats the greeter's remembered
+    # pick, and --session beats both. The name is the Name= of hyprland.desktop. Runs on
+    # any host whose greetd runs noctalia-greeter-session, after yoga.yaml's rewrite of
+    # that line (which keeps these arguments). Applies at the next boot or greetd restart.
+    - name: Check for a greetd config (Hyprland session pin)
+      tags: [ greeter ]
+      when: hyprland | bool and noctalia | bool
+      ansible.builtin.stat:
+        path: /etc/greetd/config.toml
+      register: greetd_config
+
+    - name: Pin the login screen's session to Hyprland
+      tags: [ greeter ]
+      when: hyprland | bool and noctalia | bool and greetd_config.stat.exists | default(false)
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/greetd/config.toml
+        regexp: '^command = "(.*noctalia-greeter-session)(?: -- [^"]*)?"$'
+        line: 'command = "\1 -- --session Hyprland"'
+        backrefs: true
+
     # Steam (from [multilib]) and cachyos-gaming-meta: proton-cachyos-slr, wine-cachyos-opt,
     # umu-launcher, winetricks, protontricks and the 32-bit libraries. Steam needs a 32-bit
     # Vulkan driver (lib32-vulkan-driver): the lib32- twin of whichever NVIDIA utils package
