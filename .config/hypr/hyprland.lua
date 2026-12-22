@@ -833,8 +833,11 @@ hl.config({
         -- content: that, too, is a modeset. With it on (the default), every fullscreen
         -- enter and leave on the Yoga's top panel redid the mode set (checked by
         -- counting aquamarine's "Modesetting" lines in `hyprctl rollinglog`: one per
-        -- toggle on, none off), T3 Code's own F11 included
-        cm_auto_hdr = yoga and 0 or nil,   -- Yoga only; Hyprland's default elsewhere
+        -- toggle on, none off), T3 Code's own F11 included. On nhuto it made the
+        -- kernel fire DRM hotplug uevents (two per toggle, seen with
+        -- `udevadm monitor -s drm`), so Hyprland rescanned and the screens
+        -- reinitialised; it regressed there when this was Yoga-only.
+        cm_auto_hdr = 0,
     },
     misc = {
         -- If hyprlock ever dies, a new one can take over the lock (e.g. from a
