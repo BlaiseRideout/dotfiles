@@ -43,8 +43,19 @@ local AOC  = "desc:AOC 24G15N AP15338Z04043"
 -- The TV's serial changes with its HDMI input, so match make and model only
 local TV   = "desc:Samsung Electric Company SAMSUNG "
 
-hl.monitor({ output = G95C, mode = "5120x1440@239.76", position = "0x100", scale = 1 })
-hl.monitor({ output = AOC,  mode = "1920x1080@180",    position = "5120x0", scale = 1, transform = 3 })
+-- HDR: the G95C is the only real HDR panel (HDR10, ~1000 nits), and it stays in SDR.
+-- Tried 2026-12-19: cm = "hdr" / "hdredid" with 10 bit, kept on permanently. SDR
+-- content came out with lifted blacks, shifted hues (the pink accent turned orange)
+-- and more see-through translucent windows, and sdr_eotf / sdr_min_luminance /
+-- sdr_max_luminance did not fix it, so it was backed out. The AOC's EDID declares HDR
+-- but the panel peaks near 250 nits, so it stays SDR too.
+-- VRR: vrr = 2 is fullscreen windows only, so the desktop stays at a fixed rate
+-- (adaptive sync flickers on these VA panels). The driver reports the G95C as not VRR
+-- capable (though its EDID has a FreeSync block, 96-240 Hz), so its setting does nothing
+-- until that changes.
+hl.monitor({ output = G95C, mode = "5120x1440@239.76", position = "0x100", scale = 1, vrr = 2 })
+hl.monitor({ output = AOC,  mode = "1920x1080@180",    position = "5120x0", scale = 1, transform = 3,
+             vrr = 2 })
 
 -- Give the desk outputs their workspaces as Hyprland creates them at login.
 hl.workspace_rule({ workspace = "1", monitor = G95C, default = true })
