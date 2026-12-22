@@ -23,13 +23,14 @@
 --   4 fingers left/right    the window to the next / previous workspace, following it
 --   4 fingers up            the window to the screen above (the desk)
 --
--- The plugin: `hyprpm add https://github.com/horriblename/hyprgrass && hyprpm enable
--- hyprgrass` once (after a Hyprland upgrade: `hyprpm update`). At login the start hook
--- below runs `hyprpm reload -n`; loading the plugin reloads the config, and that pass
--- registers the gestures. Never call hl.plugin.load here (every reload would load it
--- again; seen on the Yoga).
--- Rescue: SUPER+CTRL+SHIFT+Escape (as on the Yoga) unloads every plugin, reloads, and
--- keeps them off at later logins until ~/.local/state/inkwire-touch/plugins.off is removed.
+-- The plugin: hyprpm's hyprgrass build (`hyprpm add https://github.com/horriblename/hyprgrass`
+-- once; after a Hyprland upgrade `hyprpm update`, then log out and in). It is loaded ONLY at
+-- login, by inkwire-touch.sh load from the start hook below; loading the plugin reloads the
+-- config, and that pass registers the gestures. Never load it into a running session
+-- (`hyprpm enable`/`hyprpm reload`): on 2026-12-15 that killed every app. Never call
+-- hl.plugin.load here (every reload would load it again; seen on the Yoga).
+-- Rescue: SUPER+CTRL+SHIFT+Escape (as on the Yoga) = inkwire-touch.sh recover: unloads the
+-- plugin, reloads, and keeps it off at later logins until `inkwire-touch.sh enable`.
 
 local host = ...
 local home = os.getenv("HOME") or ""
@@ -70,17 +71,18 @@ local function tablet_ws()
     return "?"
 end
 
+local ctl = "'" .. home .. "/.config/hypr/inkwire-touch.sh'"
+-- (if the script is missing, the bind still sets the switch and unloads by hand)
 hl.bind("SUPER + CTRL + SHIFT + Escape",
-        sh("mkdir -p '" .. state_dir .. "' && touch '" .. off_file .. "'; "
-           -- `plugin list -j` gives no paths: unload hyprpm's built plugins by file
-           -- (one that isn't loaded just fails)
+        sh("if [ -x " .. ctl .. " ]; then " .. ctl .. " recover; else "
+           .. "mkdir -p '" .. state_dir .. "' && touch '" .. off_file .. "'; "
            .. "for p in /var/cache/hyprpm/\"$USER\"/*/*.so; "
-           .. "do hyprctl plugin unload \"$p\"; done; hyprctl reload"),
+           .. "do hyprctl plugin unload \"$p\"; done; hyprctl reload; fi"),
         { locked = true, description = "Unload touch plugins and keep them off" })
 
 hl.on("hyprland.start", function()
     if exists(off_file) then return end
-    hl.exec_cmd("command -v hyprpm >/dev/null && hyprpm reload -n")
+    hl.exec_cmd(ctl .. " load")
 end)
 
 local hg = hl.plugin.hyprgrass
