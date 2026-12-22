@@ -150,14 +150,30 @@ if [[ -n $HYPRLAND_INSTANCE_SIGNATURE ]] && hyprlock_ready; then
   fi
   # A failed Wayland capture can leave hyprlock spinning before it acquires
   # the lock. LockedHint was set by this script and can stay true in that case.
-  # Only replace an older locker if Hyprland confirms the session is unlocked.
+  # Only replace an older locker if Hyprland confirms the session is unlocked,
+  # or if asked to with --relock (Mod+L, which also works while locked): hyprlock
+  # can hold the lock but be broken, with no surface on one monitor and no
+  # password accepted (2026-12-22, after an NVKMS allocation failure). Idle and
+  # suspend call this without --relock, so they never kill a working lock screen.
+  # SIGKILL leaves the session locked (SIGUSR1 would unlock it), and
+  # allow_session_lock_restore lets the new hyprlock take over.
+  relock=
+  if [[ $1 == "--relock" ]]; then relock=1; fi
+  relocking=
   if pid=$(pidof hyprlock); then
     locked=$(hyprctl -j locked 2>/dev/null | jq -r '.locked' 2>/dev/null)
     up=$(ps -o etimes= -p "${pid%% *}" 2>/dev/null)
-    if [[ $locked != false || ${up:-0} -lt 5 ]]; then
+    if [[ ${up:-0} -lt 5 || ( $locked != false && -z $relock ) ]]; then
       exit 0
     fi
+    [[ $locked != false ]] && relocking=1
+    # The lock.sh that started it clears LockedHint on its way out: let it finish
+    # first, so it can't clear the hint set for the new hyprlock below.
+    old_parent=$(ps -o ppid= -p "${pid%% *}" 2>/dev/null | tr -d ' ')
     kill -KILL "${pid%% *}" 2>/dev/null || exit 1
+    if [[ $(ps -o args= -p "${old_parent:-0}" 2>/dev/null) == *lock.sh* ]]; then
+      timeout 2 tail --pid="$old_parent" -f /dev/null
+    fi
   fi
   locked_hint() {
     busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
@@ -178,7 +194,10 @@ if [[ -n $HYPRLAND_INSTANCE_SIGNATURE ]] && hyprlock_ready; then
         -e 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*screenshot[[:space:]]*$/    color = rgb(222222)/' \
         "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprlock.conf" >"$conf" || exit 1
 
-    mapfile -t capture_outputs < <(hyprctl -j monitors | jq -r '
+    # Relocking: a capture would only show the dead lock screen, so keep the
+    # plain background (and ask less of the GPU).
+    capture_outputs=()
+    [[ -n $relocking ]] || mapfile -t capture_outputs < <(hyprctl -j monitors | jq -r '
       .[] | select(.dpmsStatus != false) | .name | select(test("^[A-Za-z0-9_.-]+$"))
     ')
     capture_pids=()
@@ -224,6 +243,9 @@ EOF
   pidof hyprlock >/dev/null || locked_hint false
   exit $rc
 fi
+
+# --relock is only for the hyprlock branch above; swaylock and i3lock get the other arguments
+if [[ $1 == "--relock" ]]; then shift; fi
 
 if [[ "$XDG_SESSION_TYPE" == "wayland" ]]; then
   IMAGE=/tmp/i3lock.png

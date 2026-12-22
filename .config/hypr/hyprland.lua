@@ -1225,7 +1225,8 @@ end)
 -- Noctalia can only dismiss them all
 bind("BackSpace", run("makoctl dismiss || noctalia msg notification-clear-active"))
 bind("SHIFT + BackSpace", run("makoctl dismiss -a || noctalia msg notification-clear-active"))
-bind("l", run("~/scripts/lock.sh"))
+-- Also while locked: pressing it again replaces a lock screen that is stuck
+bind("l", run("~/scripts/lock.sh --relock"), { locked = true })
 bind("SHIFT + r", hl.dsp.reload_config())
 bind("SHIFT + q", run("noctalia msg panel-toggle session"))   -- same dialog as the bar's power icon
 
