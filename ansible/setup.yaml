@@ -47,7 +47,7 @@
     # Build Waybar from waybar_version, on pacman (Arch's 0.15.0 lacks the tray features
     # bar.jsonc uses). apt machines use the distro's.
     build_waybar: "{{ pkg_mgr == 'pacman' }}"
-    # CachyOS shell and its flat Dropbox/Discord tray adapter: wherever Hyprland comes
+    # CachyOS shell and its flat tray-icon adapter: wherever Hyprland comes
     # from the distro (pacman).
     noctalia: "{{ pkg_mgr == 'pacman' and hyprland | bool }}"
     # GIMP, Spotify, VS Code, Discord, etc. (see below). Off on uhnet, a server.
@@ -284,10 +284,10 @@
 
     # Desktop apps (apps=true). FSearch and OpenRGB come from Flathub on both
     # (hyprland.lua and the FSearch stylesheet expect the Flatpak).
-    # apt: Spotify from its own repo, Dropbox from Mint's "import" repo; VS Code
-    # and Discord are .debs (VS Code's adds its own apt repo for updates).
-    # pacman: the rest from the repos, Dropbox and Microsoft's VS Code from the
-    # AUR (with paru, from CachyOS's repo).
+    # apt: Spotify from its own repo; VS Code and Discord are .debs (VS Code's adds
+    # its own apt repo for updates).
+    # pacman: the rest from the repos, Microsoft's VS Code from the AUR (with paru,
+    # from CachyOS's repo).
     app_packages:
       apt:
         - gimp
@@ -295,7 +295,6 @@
         - keepassxc
         - smplayer          # the default video player (video_mimes)
         - mplayer
-        - dropbox
         - rclone            # Google Drive sync (home/gdrive-sync.nix)
         - spotify-client
         - flatpak
@@ -314,12 +313,10 @@
       - { name: code,    url: "https://update.code.visualstudio.com/latest/linux-deb-x64/stable" }
       - { name: discord, url: "https://discord.com/api/download?platform=linux&format=deb" }
     app_aur:
-      - dropbox
       - visual-studio-code-bin
     # AUR packages that repackage a vendor's prebuilt binaries: checkrebuild always
     # flags them (they bundle their own libraries), and a rebuild changes nothing
     aur_prebuilt:
-      - dropbox
       - zoom
     app_flatpaks:
       - io.github.cboxdoerfer.FSearch

@@ -1,10 +1,9 @@
 # Flat tray icons
 
 Noctalia 5.4.1 cannot override individual tray icons. This adapter republishes
-Dropbox, Discord, Zoom, Antigravity, Deluge and Tailscale's StatusNotifierItems using flat white SVG artwork.
-Dropbox and Discord reuse the artwork from `.config/waybar/icons`.
-The bar hides Discord, Antigravity and Zoom by their stable IDs and Dropbox by
-its stock icon names (matching Dropbox's ID also hides the proxy by its title).
+Discord, Zoom, Antigravity, Deluge and Tailscale's StatusNotifierItems using flat white SVG artwork.
+Discord reuses the artwork from `.config/waybar/icons`.
+The bar hides Discord, Antigravity and Zoom by their stable IDs.
 Clicks and dbusmenu calls/signals are forwarded to the original applications.
 Hover tooltips retain the original applications' text and update with their state.
 Like the Waybar overrides, the artwork stays fixed through sync/unread states, except Tailscale,

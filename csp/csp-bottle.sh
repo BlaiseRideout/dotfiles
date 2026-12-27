@@ -28,7 +28,7 @@ want_flatpak() {
 # so that has to be exposed too) so CSP can open/save there.
 sandbox_access() {
   flatpak override --user --filesystem=xdg-download:ro "$APP"
-  flatpak override --user --filesystem=/mnt/files --filesystem=~/Dropbox \
+  flatpak override --user --filesystem=/mnt/files \
       --filesystem=~/documents --filesystem=~/downloads --filesystem=~/images \
       --filesystem=~/audio --filesystem=~/videos --filesystem=~/games "$APP"
 }

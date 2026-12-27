@@ -8,7 +8,6 @@ command -v nm-applet >/dev/null && { pidof nm-applet || nm-applet & }
 
 if [ ! $(pidof unity-settings-daemon) ]; then
 	spacefm -d &
-	dropbox start &
 fi
 
 if [ -f ~/.fehbg ]; then

@@ -22,7 +22,7 @@ PROPS = 'org.freedesktop.DBus.Properties'
 WATCHER = 'org.kde.StatusNotifierWatcher'
 ROOT = Path(__file__).resolve().parent
 adapters = {}
-ENABLED_WRAPPERS = {'dropbox', 'discord', 'zoom', 'antigravity', 'deluge', 'tailscale'}
+ENABLED_WRAPPERS = {'discord', 'zoom', 'antigravity', 'deluge', 'tailscale'}
 
 
 def emit(path, interface, member, signature='', args=()):
@@ -142,9 +142,7 @@ def discover():
                 continue
             identity = str(values.get('Id', ''))
             lower_id = identity.lower()
-            if lower_id.startswith('dropbox-client-'):
-                kind = 'dropbox'
-            elif lower_id.startswith('discord_status_icon_'):
+            if lower_id.startswith('discord_status_icon_'):
                 kind = 'discord'
             elif lower_id.startswith('antigravity_status_icon_'):
                 kind = 'antigravity'
