@@ -34,6 +34,21 @@ in {
           that tools write into continuously (renders), so a sync doesn't copy half-written output.
         '';
       };
+      options.exec = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "%h/scripts/keepass-sync";
+        description = "Run this instead of scripts/gdrive-sync, with the same timer and watcher.";
+      };
+      options.dataset = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "tank/videos/projects";
+        description = ''
+          ZFS dataset the folder has to be on. While it isn't mounted (pools locked) syncs are
+          skipped and the watcher waits; both resume by themselves once it is (scripts/on-dataset).
+        '';
+      };
     });
     default = { };
     example = { "images/wallpapers".checksum = true; "videos/projects".watchQuiet = 120; };
@@ -65,6 +80,22 @@ in {
       lib.nameValuePair "systemd/user/${unit p}.service.d/checksum.conf" {
         text = "[Service]\nEnvironment=GDRIVE_SYNC_CHECKSUM=1\n";
       }
-    ) (lib.filterAttrs (_: o: o.checksum) cfg);
+    ) (lib.filterAttrs (_: o: o.checksum) cfg)
+    // lib.mapAttrs' (p: o:
+      lib.nameValuePair "systemd/user/${unit p}.service.d/exec.conf" {
+        text = "[Service]\nExecStart=\nExecStart=${o.exec}\n";
+      }
+    ) (lib.filterAttrs (_: o: o.exec != null) cfg)
+    // lib.mapAttrs' (p: o:
+      lib.nameValuePair "systemd/user/${unit p}.service.d/dataset.conf" {
+        text = "[Service]\nExecCondition=%h/scripts/on-dataset \"${o.dataset}\" %I\n";
+      }
+    ) (lib.filterAttrs (_: o: o.dataset != null) cfg)
+    // lib.mapAttrs' (p: o:
+      lib.nameValuePair "systemd/user/${watchUnit p}.service.d/dataset.conf" {
+        text = "[Service]\nExecStart=\n"
+          + "ExecStart=%h/scripts/on-dataset --wait \"${o.dataset}\" %I %h/scripts/gdrive-sync-watch %I\n";
+      }
+    ) (lib.filterAttrs (_: o: o.watch && o.dataset != null) cfg);
   };
 }

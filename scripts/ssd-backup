@@ -1,0 +1,15 @@
+#!/bin/bash
+# Backs up ~/ssd/<name> to the prog pool, about once a day while the pools are unlocked (home/hosts/oeuhnt.nix).
+#   ssd-backup <name>          back up if the last good one is over 20 hours old
+#   ssd-backup <name> --now    back up now
+# ~/prog/ssd-backups/<name>/current is the latest state. Overwritten and deleted files move to older/<time>;
+# nothing there is ever removed automatically. Only reads ~/ssd. Build output isn't backed up.
+set -euo pipefail; umask 077
+n=${1:?name}; S=$HOME/ssd/$n; B=$HOME/prog/ssd-backups/$n; here=$(dirname "$(readlink -f "$0")")
+"$here/on-dataset" "${SSD_BACKUP_DATASET:-annex/prog}" prog || { echo "pools are locked, skipped"; exit 0; }
+[ -d "$S" ] && [ ! -L "$S" ] && [ -n "$(ls -A "$S")" ] || { echo "STOP: $S is missing or empty" >&2; exit 1; }
+mkdir -p "$B"; exec 9> "$B/.lock"; flock -n 9 || { echo "already running"; exit 0; }
+[ "${2:-}" = --now ] || [ -z "$(find "$B" -maxdepth 1 -name last-ok -mmin -1200)" ] || exit 0
+X=(); [ ! -f "$HOME/.config/ssd-backup/$n.exclude" ] || X=(--exclude-from="$HOME/.config/ssd-backup/$n.exclude")
+rsync -aH --delete --backup --backup-dir="$B/older/$(date +%F_%H%M%S)" "${X[@]}" "$S/" "$B/current/"
+date > "$B/last-ok"; echo "backed up $n"

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Succeeds only if ~/<path> really is on the given ZFS dataset, so nothing syncs an empty or
+# stand-in folder while the pools are locked. Used by home/gdrive-sync.nix (`dataset`).
+#   on-dataset <dataset> <path under ~>                  check once
+#   on-dataset --wait <dataset> <path under ~> CMD...    wait until it is, then run CMD
+wait=0; [ "$1" = --wait ] && { wait=1; shift; }
+dataset=$1 dir=$HOME/$2; shift 2
+ready() {
+	real=$(realpath -e "$dir" 2>/dev/null) && [ -d "$real" ] &&
+		[ "$(findmnt -no SOURCE,FSTYPE -T "$real" | tail -1 | tr -s ' ')" = "$dataset ${ON_DATASET_FSTYPE:-zfs}" ]
+}
+[ "$wait" = 0 ] && { ready; exit; }
+until ready; do sleep "${ON_DATASET_POLL:-15}"; done
+exec "$@"

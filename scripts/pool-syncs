@@ -1,0 +1,24 @@
+#!/bin/sh
+# Pause or resume the Drive syncs whose folders are on the ZFS pools (home/gdrive-sync.nix, `dataset`).
+#   pool-syncs pause    before locking the pools: lets a running sync finish, then stops timers and watchers
+#   pool-syncs resume   after unlocking, if they were paused (a restart also brings them back)
+case "${1:-}" in pause|resume) ;; *) sed -n '2,4p' "$0"; exit 1 ;; esac
+for d in "$HOME"/.config/systemd/user/gdrive-sync@*.service.d/dataset.conf; do
+	[ -e "$d" ] || { echo "no syncs are on the pools"; exit 0; }
+	i=${d%.service.d/dataset.conf}; i=${i##*/gdrive-sync@}
+	if [ "$1" = resume ]; then
+		systemctl --user start "gdrive-sync@$i.timer" "gdrive-sync-watch@$i.service" || exit 1
+	else
+		systemctl --user stop "gdrive-sync@$i.timer" "gdrive-sync-watch@$i.service" || exit 1
+		while [ "$(systemctl --user show -P ActiveState "gdrive-sync@$i.service")" = activating ]; do sleep 2; done
+	fi
+	echo "${1}d: $(systemd-escape -u "$i")" | sed 's/^resumed\{0,1\}d*/resumed/'
+done
+# The daily backup of ~/ssd to the pool (scripts/ssd-backup) holds it open too.
+for t in "$HOME"/.config/systemd/user/ssd-backup-*.timer; do
+	[ -e "$t" ] || continue
+	t=${t##*/}; [ "$1" = resume ] && { systemctl --user start "$t" || exit 1; continue; }
+	systemctl --user stop "$t" || exit 1
+	while [ "$(systemctl --user show -P ActiveState "${t%.timer}.service")" = activating ]; do sleep 2; done
+	echo "paused: ${t%.timer}"
+done
