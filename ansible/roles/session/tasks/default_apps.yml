@@ -1,0 +1,34 @@
+---
+# Default apps by MIME type, all checked and set in one shell: xdg-mime is a slow
+# script, and a task per MIME type cost more in Ansible overhead than the work.
+# sway.nix's machines open folders with xdg-open (sway's and Hyprland's $mod+e):
+# Nautilus is the default file manager there. Video and image defaults: only the
+# MIME types listed above are changed, the rest keep their defaults. Re-runs change
+# nothing once they're set (the task reports the types it changed).
+- name: Set the default file manager, video player and image viewer
+  vars:
+    mime_defaults: >-
+      {{ (['inode/directory org.gnome.Nautilus.desktop'] if desktop == 'sway' else [])
+         + (video_mimes | map('regex_replace', '$', ' ' ~ video_player) | list if apps | bool else [])
+         + (image_mimes | map('regex_replace', '$', ' ' ~ image_viewer) | list) }}
+  environment:
+    MIME_DEFAULTS: "{{ mime_defaults | join('\n') }}"
+  ansible.builtin.shell: |
+    set -eu
+    while read -r mime app; do
+      [ -n "$mime" ] || continue
+      if [ "$(xdg-mime query default "$mime")" != "$app" ]; then
+        xdg-mime default "$app" "$mime"
+        echo "set $mime"
+      fi
+    done <<< "$MIME_DEFAULTS"
+  args:
+    executable: /bin/bash
+  register: mime_set
+  changed_when: "'set ' in mime_set.stdout"
+
+- name: Install sway_auto_floating (floating rules)
+  ansible.builtin.command: pipx install git+https://github.com/artemave/sway_auto_floating
+  args:
+    creates: "{{ ansible_facts['env']['HOME'] }}/.local/bin/sway_auto_floating"
+  when: desktop == 'sway'

@@ -1,0 +1,34 @@
+---
+- name: Get the zsh plugins
+  ansible.builtin.git:
+    repo: "{{ item.repo }}"
+    dest: "{{ cli_home }}/.local/share/zsh/{{ item.name }}"
+    version: "{{ item.version }}"
+  loop: "{{ cli_termux_zsh_plugins }}"
+  loop_control: { label: "{{ item.name }}" }
+
+- name: Make sure ~/.termux exists
+  ansible.builtin.file:
+    path: "{{ cli_home }}/.termux"
+    state: directory
+
+- name: Look for a font
+  ansible.builtin.stat:
+    path: "{{ cli_home }}/.termux/font.ttf"
+  register: cli_font
+
+- name: Install a font with the Powerline symbols
+  when: not cli_font.stat.exists
+  ansible.builtin.get_url:
+    url: "{{ termux_font_url }}"
+    dest: "{{ cli_home }}/.termux/font.ttf"
+    checksum: "sha256:{{ termux_font_sha256 }}"
+    mode: "0644"
+
+# What Termux's chsh does
+- name: Use zsh as the login shell
+  ansible.builtin.file:
+    src: "{{ cli_prefix }}/bin/zsh"
+    dest: "{{ cli_home }}/.termux/shell"
+    state: link
+    force: "{{ ansible_check_mode }}"   # in a dry run zsh isn't there yet

@@ -1,0 +1,90 @@
+---
+# A desktop or laptop, in this order. setup.yaml includes this file only where desktop isn't
+# none, so Termux never loads the modules that ansible-core alone doesn't have (pacman, pipx).
+
+- name: Check the variables
+  tags: [ always ]
+  ansible.builtin.assert:
+    that:
+      - desktop in ['sway', 'openbox']
+      - pkg_mgr in ['apt', 'pacman']
+      - not (noctalia | bool and (pkg_mgr != 'pacman' or not hyprland | bool))
+      - not (hyprland | bool and pkg_mgr != 'pacman')
+      - not (build_waybar | bool and pkg_mgr != 'pacman')
+    fail_msg: >-
+      desktop must be sway or openbox (not {{ desktop }}), the package
+      manager apt or pacman (not {{ pkg_mgr }}); hyprland, noctalia and
+      build_waybar need pacman, and noctalia needs hyprland=true
+
+- name: Install the packages
+  ansible.builtin.import_role:
+    name: packages
+
+- name: Set up Tailscale
+  ansible.builtin.import_role:
+    name: tailscale
+
+- name: Install programs that aren't in the distro's packages
+  ansible.builtin.import_role:
+    name: programs
+
+- name: Link the dotfiles with Home Manager
+  ansible.builtin.import_role:
+    name: home_manager
+
+- name: Set up the desktop session
+  ansible.builtin.import_role:
+    name: session
+
+# --- Yoga Book 9i (everything in yoga/ansible/yoga.yaml) -----------------------------
+- name: Set up the Yoga Book 9i
+  tags: [ always ]   # the include itself always runs; yoga.yaml's sections carry their own tags, and
+                     # `apply` adds yoga to all of them (--skip-tags yoga skips the lot)
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/../yoga/ansible/yoga.yaml"
+    apply:
+      tags: [ yoga ]
+  when: ansible_facts['hostname'] == 'yoga-linux'
+
+- name: Choose the login screen's session
+  ansible.builtin.import_role:
+    name: session
+    tasks_from: greeter_session.yml
+
+- name: Set up gaming
+  ansible.builtin.import_role:
+    name: gaming
+
+- name: Set up Clip Studio Paint under Wine
+  ansible.builtin.import_role:
+    name: csp
+  when:
+    - ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'yoga-linux']
+    - csp_enable | default(false) | bool
+  tags: [csp]
+
+- name: Set up llama.cpp
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/../vendor/llama-utils/ansible/server.yaml"
+  when: llama | bool
+
+- name: Install the themes
+  ansible.builtin.import_role:
+    name: themes
+
+- name: Set the default apps
+  ansible.builtin.import_role:
+    name: session
+    tasks_from: default_apps.yml
+
+- name: Build Waybar
+  ansible.builtin.import_role:
+    name: waybar
+
+# --- Deluge GTK patches (pacman) ----------------------------------------------------
+# Last, after every pacman call of the play (yoga.yaml's included): pacman ignores the
+# re-applying hook's failure, so this is what fails the run when a patch no longer
+# applies. See patches/deluge/ansible.yaml.
+- name: Patch Deluge GTK
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/../patches/deluge/ansible.yaml"
+  when: pkg_mgr == 'pacman'
+  tags: [ packages, deluge ]

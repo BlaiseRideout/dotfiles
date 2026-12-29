@@ -1,0 +1,54 @@
+---
+# --- Tailscale ----------------------------------------------------------------
+# pacman: the package is in base_packages. apt: Tailscale's own script adds
+# their apt repository (it knows Mint's Ubuntu base) and installs the package.
+# Logging in is interactive: `sudo tailscale up --operator=$USER` once per machine.
+# The operator setting (below) lets the user run `tailscale up/down/set` and the
+# systray without sudo. tailscaled keeps prefs in the logged-in profile, so set
+# before the first login it only lasts until tailscaled restarts (as on oeuhnt's
+# first boot); hence --operator on the login too.
+
+- name: Install Tailscale (apt)
+  when: pkg_mgr == 'apt'
+  become: true
+  ansible.builtin.shell: set -o pipefail; curl -fsSL https://tailscale.com/install.sh | sh
+  args:
+    executable: /bin/bash
+    creates: /usr/bin/tailscale
+
+- name: Start Tailscale at boot
+  become: true
+  ansible.builtin.systemd:
+    name: tailscaled.service
+    enabled: true
+    state: started
+
+- name: Read Tailscale's current operator
+  ansible.builtin.command: tailscale debug prefs
+  become: true
+  register: ts_prefs
+  changed_when: false
+  failed_when: false
+
+- name: Make the user the Tailscale operator (no sudo for tailscale, systray)
+  when: "('\"OperatorUser\": \"' ~ ansible_facts['user_id'] ~ '\"') not in ts_prefs.stdout"
+  become: true
+  ansible.builtin.command: "tailscale set --operator={{ ansible_facts['user_id'] }}"
+
+- name: Say that the operator setting needs a Tailscale login to stick
+  when: "'\"LoggedOut\": true' in ts_prefs.stdout"
+  ansible.builtin.debug:
+    msg: >-
+      Tailscale isn't logged in, so the operator setting is lost when tailscaled
+      restarts. Log in with: sudo tailscale up --operator={{ ansible_facts['user_id'] }}
+
+# The tailnet overrides local DNS, which a captive portal blocks until you log
+# in. This hook turns Tailscale DNS off while NetworkManager sees a portal.
+- name: Pause Tailscale DNS behind captive portals
+  become: true
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../etc/NetworkManager/dispatcher.d/90-tailscale-captive-portal"
+    dest: /etc/NetworkManager/dispatcher.d/90-tailscale-captive-portal
+    owner: root
+    group: root
+    mode: "0755"

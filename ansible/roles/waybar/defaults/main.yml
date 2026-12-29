@@ -1,0 +1,6 @@
+---
+# Unreleased master plus the tray icon wildcard patch (the fork's tray-icons-glob
+# branch), for the tray ignore-list and custom icons (see build/waybar/build.sh)
+waybar_repo: https://github.com/BlaiseRideout/Waybar.git
+waybar_src: "{{ ansible_facts['env']['HOME'] }}/.local/src/waybar"
+waybar_version: 7121ff779c89da1cb0a81aa4b1ae0f1b9e098716

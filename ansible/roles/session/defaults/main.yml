@@ -1,0 +1,24 @@
+---
+# Default apps by MIME type, set with xdg-mime (~/.config/mimeapps.list).
+# smplayer comes from app_packages (apps=true); qView from base_packages.
+video_player: smplayer.desktop
+video_mimes:
+  - video/mp4
+  - video/x-matroska
+  - video/webm
+  - video/quicktime
+  - video/x-msvideo
+  - video/mpeg
+  - video/x-flv
+  - video/x-ms-wmv
+  - video/ogg
+  - video/3gpp
+image_viewer: "{{ 'com.interversehq.qView.desktop' if pkg_mgr == 'pacman' else 'feh.desktop' }}"
+image_mimes:
+  - image/jpeg
+  - image/png
+  - image/gif
+  - image/webp
+  - image/bmp
+  - image/tiff
+  - image/avif

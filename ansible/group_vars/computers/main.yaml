@@ -1,0 +1,48 @@
+---
+# Settings that more than one role uses. -e NAME=VALUE overrides any of them.
+
+# sway | openbox | none (sway: Hyprland + Noctalia, with Sway as the fallback session).
+# none: only the command line (the cli role). Machines not named here get that.
+desktop: "{{ 'sway' if ansible_facts['hostname'] in desktop_hosts else 'none' }}"
+desktop_hosts: [ nhuto, oeuhnt, yoga-linux ]
+# Hyprland next to Sway, the daily session: by default on every pacman machine with
+# desktop=sway, known or not (the distro's packages). apt machines get Sway only:
+# Ubuntu and Mint have no Hyprland package.
+hyprland: "{{ desktop == 'sway' and pkg_mgr == 'pacman' }}"
+# Build Waybar from waybar_version, on pacman (Arch's 0.15.0 lacks the tray features
+# bar.jsonc uses). apt machines use the distro's.
+build_waybar: "{{ pkg_mgr == 'pacman' }}"
+# CachyOS shell and its flat tray-icon adapter: wherever Hyprland comes
+# from the distro (pacman).
+noctalia: "{{ pkg_mgr == 'pacman' and hyprland | bool }}"
+# GIMP, Spotify, VS Code, Discord, etc. (app_packages, and the programs role).
+apps: true
+# Openbox only: nm-applet
+nm_applet: true
+# llama.cpp from llama.app's prebuilt binaries (CUDA here), for llama-serve.service
+# (home/hosts/nhuto.nix). Installed once; -e llama_update=true fetches the latest,
+# or -e llama_version=b12019 a given build.
+llama: "{{ ansible_facts['hostname'] == 'nhuto' }}"
+llama_update: false
+llama_version: ""
+# Steam and CachyOS's gaming set on the desktops that aren't the Yoga (which has its
+# own, yoga.yaml's yoga_gaming); needs [multilib], on in CachyOS's pacman.conf.
+gaming: "{{ ansible_facts['hostname'] in ['nhuto', 'oeuhnt'] and pkg_mgr == 'pacman' and apps | bool }}"
+
+# This machine's flake config, or for a machine the flake doesn't name yet the generic
+# "laptop" one (Hyprland + Noctalia, Sway as the fallback; no host module).
+hm_host_config: "{{ ansible_facts['user_id'] }}@{{ ansible_facts['hostname'] }}"
+hm_config: "{{ hm_host_config if lookup('ansible.builtin.file', playbook_dir ~ '/../flake.nix')
+               is search('\"' ~ hm_host_config ~ '\" = mkHome') else 'laptop' }}"
+# true: skip the Home Manager switch (a Nix evaluation, the slowest task) when HEAD, the
+# tracked-file diff and hm_config match the last successful switch run with this. Off by
+# default, because a re-run then also repairs links and files changed outside the repo.
+hm_fast: false
+dotfiles: "{{ ansible_facts['env']['HOME'] }}/.dotfiles"
+dotfiles_repo: https://github.com/BlaiseRideout/dotfiles.git
+nix: /nix/var/nix/profiles/default/bin/nix
+pkg_mgr: "{{ ansible_facts['pkg_mgr'] }}"   # apt | pacman (Termux: unknown)
+
+# Termux has its programs under $PREFIX instead of /usr (termux.cfg is its ansible.cfg)
+termux: "{{ 'com.termux' in lookup('ansible.builtin.env', 'PREFIX') }}"
+ansible_python_interpreter: "{{ ansible_playbook_python if termux else '/usr/bin/python3' }}"

@@ -1,0 +1,42 @@
+---
+- name: Make the folders for programs
+  ansible.builtin.file:
+    path: "{{ cli_home }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - .cache
+    - .local/bin
+    - "{{ ['.local/opt/nvim', nvim_version] | join('-') }}"
+    - "{{ ['.local/opt/tree-sitter', tree_sitter_version] | join('-') }}"
+  register: program_folders
+
+# A dry run can't download into folders that aren't there yet, or unpack what it hasn't downloaded
+- name: Download Neovim and tree-sitter
+  when: not (ansible_check_mode and program_folders is changed)
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "{{ cli_home }}/.cache/{{ item.name }}-{{ item.version }}-{{ item.url | basename }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    mode: "0644"
+  loop: "{{ cli_releases }}"
+  loop_control: { label: "{{ item.name }} {{ item.version }}" }
+  register: release_files
+
+- name: Unpack them
+  when: item is not skipped and not (ansible_check_mode and item is changed)
+  ansible.builtin.unarchive:
+    src: "{{ item.dest }}"
+    dest: "{{ cli_home }}/.local/opt/{{ item.item.name }}-{{ item.item.version }}"
+    remote_src: true
+  loop: "{{ release_files.results }}"
+  loop_control: { label: "{{ item.item.name }} {{ item.item.version }}" }
+
+- name: Link them into ~/.local/bin
+  ansible.builtin.file:
+    src: "../opt/{{ item.name }}-{{ item.version }}/{{ item.program }}"
+    dest: "{{ cli_home }}/.local/bin/{{ item.name }}"
+    state: link
+    force: "{{ ansible_check_mode }}"    # in a dry run the program isn't there yet
+  loop: "{{ cli_releases }}"
+  loop_control: { label: "{{ item.name }}" }

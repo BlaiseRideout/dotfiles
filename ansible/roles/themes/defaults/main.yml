@@ -1,0 +1,16 @@
+---
+# Bibata Modern Ice, the cursor named in the GTK settings, hyprland.lua and sway's
+# config; into ~/.local/share/icons like the Orchis and Flatery themes
+bibata_version: v2.0.7
+bibata_url: "https://github.com/ful1e5/Bibata_Cursor/releases/download/{{ bibata_version }}/Bibata-Modern-Ice.tar.xz"
+
+# The GTK theme and icons in .config/gtk-{3,4}.0/settings.ini, built from their repos
+orchis_repo: https://github.com/vinceliuice/Orchis-theme.git
+orchis_src: "{{ ansible_facts['env']['HOME'] }}/.local/src/orchis-theme"
+flatery_repo: https://github.com/cbrnix/Flatery.git
+flatery_src: "{{ ansible_facts['env']['HOME'] }}/.local/src/flatery"
+# Its Kvantum theme, recoloured to Orchis-Pink-Dark's pink, is the Qt counterpart
+# of the GTK theme (.config/Kvantum, .config/environment.d/qt-theme.conf)
+orchis_kde_repo: https://github.com/vinceliuice/Orchis-kde.git
+orchis_kde_src: "{{ ansible_facts['env']['HOME'] }}/.local/src/orchis-kde"
+orchis_pink: "#F06292"

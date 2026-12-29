@@ -3,28 +3,35 @@ dotfiles
 
 Dotfiles and scripts I use, linked into place by [Home Manager](https://github.com/nix-community/home-manager).
 
-New machine (Linux Mint / Ubuntu, or CachyOS / Arch):
+One playbook sets up every machine. By default it does the command line only: zsh, bash, tmux,
+Neovim, powerline and their tools. The desktops it knows by name (nhuto, oeuhnt, yoga-linux) get everything.
 
-    sudo apt install ansible git       # Mint / Ubuntu
+    sudo apt install ansible git       # Debian / Ubuntu / Mint
     sudo pacman -S ansible git         # CachyOS / Arch
     git clone --recursive https://github.com/BlaiseRideout/dotfiles.git ~/.dotfiles
     cd ~/.dotfiles/ansible
-    ansible-playbook setup.yaml                      # Hyprland + Noctalia, Sway as the fallback (apt: Sway only)
-    ansible-playbook setup.yaml -e hyprland=false    # Sway only (Hyprland is the default on pacman)
+    ansible-playbook setup.yaml                      # what this machine is known for, else command line only
+    ansible-playbook setup.yaml -e desktop=sway      # a new desktop: Hyprland + Noctalia, Sway as the fallback (apt: Sway only)
     ansible-playbook setup.yaml -e desktop=openbox   # Openbox + tint2
-    ansible-playbook setup.yaml -e apps=false        # skip the desktop apps (GIMP, Spotify, VS Code, ...)
+    ansible-playbook setup.yaml -e hyprland=false    # on a desktop: Sway only
+    ansible-playbook setup.yaml -e apps=false        # on a desktop: skip the apps (GIMP, Spotify, VS Code, ...)
 
-uhnet, the headless Debian server (shell, tmux and Neovim only, without Nix):
+To make a new machine a desktop for good, add its name to `desktop_hosts` in
+`ansible/group_vars/computers/main.yaml`.
 
-    sudo apt install ansible git
+Termux:
+
+    pkg upgrade && pkg install git python python-cryptography && pip install ansible-core
     git clone https://github.com/BlaiseRideout/dotfiles.git ~/.dotfiles
     cd ~/.dotfiles/ansible
-    ansible-playbook server.yaml --check --diff      # look first
-    ansible-playbook server.yaml
+    ANSIBLE_CONFIG=termux.cfg ansible-playbook setup.yaml
 
-On the other machines, `setup.yaml` installs the distro's packages (apt or
-pacman, whichever is there), Nix and the Home Manager config for this machine (`<user>@<hostname>` in
-`flake.nix`, else its generic `laptop` config, or `-e hm_config=<name>`).
+Then close Termux completely and open it again, for zsh and the font.
+
+Command line only means no Nix: Ansible links the settings itself, and files that are in the way are kept
+as `NAME.before-dotfiles`. On desktops it installs the distro's packages (apt or pacman, whichever is
+there), Nix and the Home Manager config for this machine (`<user>@<hostname>` in `flake.nix`, else its
+generic `laptop` config, or `-e hm_config=<name>`).
 
 Layout:
 
@@ -33,7 +40,8 @@ Layout:
 - `home/sway.nix`, `home/hyprland.nix`, `home/openbox.nix`: per desktop
 - `home/hosts/<hostname>.nix`: per machine
 - `build/`: the self-built Waybar (pacman) and nwg-dock
-- `ansible/setup.yaml`: system setup; `ansible/server.yaml`: the same for uhnet, without a desktop
+- `ansible/setup.yaml`: system setup. `ansible/roles/cli` is the command line; `ansible/tasks/desktop.yaml`
+  lists the roles of a desktop, in order; `ansible/group_vars` has the settings and package lists
 - `csp/`: Clip Studio Paint under Wine (Bottles), `home/csp.nix` and the `csp` role
 
 Linked files point into this checkout, so edits take effect without a rebuild.

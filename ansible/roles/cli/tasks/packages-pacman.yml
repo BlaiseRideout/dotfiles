@@ -1,0 +1,12 @@
+---
+# With the upgrade: installing after a bare `pacman -Sy` risks a partial one
+- name: Upgrade the system and install packages
+  become: true
+  community.general.pacman:
+    update_cache: true
+    upgrade: true
+
+- name: Install packages
+  become: true
+  community.general.pacman:
+    name: "{{ cli_packages.pacman }}"

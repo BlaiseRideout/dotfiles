@@ -1,0 +1,154 @@
+---
+# The login shell, Nix, and the dotfiles linked by Home Manager.
+
+- name: Use zsh as the login shell
+  become: true
+  ansible.builtin.user:
+    name: "{{ ansible_facts['user_id'] }}"
+    shell: /usr/bin/zsh
+
+- name: Install Nix (multi-user)
+  tags: [ nix ]
+  become: true
+  ansible.builtin.shell: set -o pipefail; curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
+  args:
+    executable: /bin/bash
+    creates: "{{ nix }}"
+
+- name: Enable flakes
+  tags: [ nix ]
+  become: true
+  ansible.builtin.lineinfile:
+    path: /etc/nix/nix.conf
+    regexp: '^experimental-features\s*='
+    line: experimental-features = nix-command flakes
+  register: nix_conf
+
+- name: Restart the Nix daemon
+  tags: [ nix ]
+  become: true
+  ansible.builtin.systemd:
+    name: nix-daemon
+    state: restarted
+  when: nix_conf.changed
+
+# --- Dotfiles and Home Manager ----------------------------------------------
+
+- name: Clone the dotfiles
+  ansible.builtin.git:
+    repo: "{{ dotfiles_repo }}"
+    dest: "{{ dotfiles }}"
+    recursive: true
+    update: false   # never touch an existing checkout
+
+# Home Manager writes into these, so they must be real folders, not links
+# into the repo (as the pre-Home-Manager setup had them)
+# (A folder link would make Home Manager's -b backup rename the repo's own files.)
+- name: Check for old whole-folder links
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['env']['HOME'] }}/{{ item }}"
+    follow: false
+  loop: [.vim, .config/systemd, .config/environment.d, scripts]
+  register: old_links
+
+- name: Remove old whole-folder links
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ old_links.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.stat.islnk | default(false)
+    - item.stat.lnk_source == dotfiles + '/' + item.item
+
+# Orchis's installer/older setup can link gtk.css directly to the theme.
+# Home Manager's -b only backs up regular files, not foreign symlinks.
+- name: Check for the old Orchis GTK 4 stylesheet link
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['env']['HOME'] }}/.config/gtk-4.0/gtk.css"
+    follow: false
+  register: orchis_gtk_link
+
+- name: Back up the old Orchis GTK 4 stylesheet link
+  ansible.builtin.command:
+    argv:
+      - mv
+      - --backup=numbered
+      - --
+      - "{{ ansible_facts['env']['HOME'] }}/.config/gtk-4.0/gtk.css"
+      - "{{ ansible_facts['env']['HOME'] }}/.config/gtk-4.0/gtk.css.bak"
+  when:
+    - orchis_gtk_link.stat.islnk | default(false)
+    - orchis_gtk_link.stat.lnk_source | default('') == ansible_facts['env']['HOME'] + '/.themes/Orchis-Pink-Dark/gtk-4.0/gtk.css'
+
+# Home Manager (xdg.userDirs, home/common.nix) gives the user dirs their own
+# names. Carry over a distro-made folder (~/Documents) when the new name isn't
+# there yet; where both exist (or either is a link, as on nhuto's /mnt/files),
+# leave them alone. Templates and Public are unused, so those are removed if
+# empty (rmdir refuses a folder with anything in it).
+- name: Rename the capitalized user dirs to the new names, and drop empty Templates and Public
+  ansible.builtin.shell: |
+    set -eu
+    cd "$HOME"
+    for pair in Desktop:.desktop Documents:documents Downloads:downloads Music:audio \
+                Pictures:images Projects:prog Videos:videos; do
+      d=${pair%%:*}
+      l=${pair#*:}
+      if [ -d "$d" ] && [ ! -L "$d" ] && [ ! -e "$l" ] && [ ! -L "$l" ]; then
+        mv -- "$d" "$l"
+        echo "renamed $d"
+      fi
+    done
+    for d in Templates Public; do
+      if [ -d "$d" ] && [ ! -L "$d" ] && rmdir -- "$d" 2>/dev/null; then
+        echo "removed $d"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: userdirs_rename
+  changed_when: "'renamed' in userdirs_rename.stdout or 'removed' in userdirs_rename.stdout"
+
+# The Print binds (sway, Hyprland) save to $(xdg-user-dir PICTURES)/screenshots
+# and neither grim nor grimblast creates it, so without it every save fails.
+# After the rename above (and after any hand-made link to /mnt/files, which
+# state=directory follows), so it lands in the real images folder.
+- name: Create the screenshots folder
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env']['HOME'] }}/images/screenshots"
+    state: directory
+    mode: "0755"
+
+# hm_fast=true only: the fingerprint of what the flake is built from (git HEAD, the
+# tracked files' uncommitted changes, the config name) and the one recorded after the
+# last switch run this way.
+- name: Fingerprint the dotfiles for the Home Manager switch (hm_fast)
+  tags: [ nix ]
+  when: hm_fast | bool
+  ansible.builtin.shell: |
+    { git -C "{{ dotfiles }}" rev-parse HEAD; git -C "{{ dotfiles }}" diff HEAD; echo "{{ hm_config }}"; } | sha256sum | cut -d' ' -f1
+    cat "$HOME/.cache/ansible-hm-fingerprint" 2>/dev/null || true
+  args:
+    executable: /bin/bash
+  register: hm_fp
+  changed_when: false
+
+# -b bak: existing files in the way are renamed to <name>.bak, not overwritten
+- name: Apply the Home Manager config
+  tags: [ nix ]
+  when: not (hm_fast | bool) or hm_fp.stdout_lines[0] != (hm_fp.stdout_lines[1] | default(''))
+  ansible.builtin.command: >-
+    {{ nix }} run home-manager -- switch -b bak --flake {{ dotfiles }}#{{ hm_config }}
+  environment:
+    PATH: "/nix/var/nix/profiles/default/bin:{{ ansible_facts['env']['PATH'] }}"
+  register: hm
+  changed_when: "'Activating' in hm.stdout"
+
+- name: Record the dotfiles fingerprint of this Home Manager switch (hm_fast)
+  tags: [ nix ]
+  when: hm_fast | bool and hm is not skipped
+  ansible.builtin.copy:
+    content: "{{ hm_fp.stdout_lines[0] }}\n"
+    dest: "{{ ansible_facts['env']['HOME'] }}/.cache/ansible-hm-fingerprint"
+    mode: "0644"

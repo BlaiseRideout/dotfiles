@@ -1,0 +1,8 @@
+---
+- name: Install packages
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false   # python3-pynvim would bring Debian's Neovim and X11 libraries
+    name: "{{ cli_packages.apt }}"

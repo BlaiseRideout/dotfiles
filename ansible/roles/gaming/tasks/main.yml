@@ -1,0 +1,28 @@
+---
+# Steam (from [multilib]) and cachyos-gaming-meta: proton-cachyos-slr, wine-cachyos-opt,
+# umu-launcher, winetricks, protontricks and the 32-bit libraries. Steam needs a 32-bit
+# Vulkan driver (lib32-vulkan-driver): the lib32- twin of whichever NVIDIA utils package
+# chwd installed (nvidia-utils on nhuto's open driver, nvidia-580xx-utils on oeuhnt's
+# Pascal card), named so pacman doesn't pick a provider itself. No gamemode:
+# cachyos-settings' game-performance wrapper does that job (as on the Yoga).
+- name: Check that multilib is enabled (gaming)
+  tags: [ gaming ]
+  when: gaming | bool
+  ansible.builtin.command: grep -q '^\[multilib\]' /etc/pacman.conf
+  changed_when: false
+
+- name: Find the installed NVIDIA driver package (gaming)
+  tags: [ gaming, packages ]
+  when: gaming | bool
+  ansible.builtin.shell: pacman -Qq | grep -Ex 'nvidia(-[0-9]+xx)?-utils' || true
+  register: gaming_nvidia
+  changed_when: false
+
+- name: Install Steam and the gaming set
+  tags: [ gaming, packages ]
+  when: gaming | bool
+  become: true
+  community.general.pacman:
+    name: "{{ [ 'steam', 'cachyos-gaming-meta', 'gamescope', 'mangohud', 'lib32-mangohud' ]
+              + (gaming_nvidia.stdout_lines | map('regex_replace', '^', 'lib32-') | list) }}"
+    state: present

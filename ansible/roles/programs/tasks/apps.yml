@@ -1,0 +1,249 @@
+---
+# --- Desktop apps (apps=true) -----------------------------------------------
+
+- name: Install desktop apps (apt)
+  when: apps | bool and pkg_mgr == 'apt'
+  become: true
+  block:
+    - name: Ensure /etc/apt/keyrings exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Add the Spotify signing key
+      ansible.builtin.get_url:
+        url: "{{ spotify_key }}"
+        dest: /etc/apt/keyrings/spotify.gpg
+        mode: "0644"
+
+    # The old one-line list (from Spotify's instructions) would clash with the
+    # Signed-By below
+    - name: Remove the old Spotify list
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/spotify.list
+        state: absent
+
+    - name: Add the Spotify repository
+      register: spotify_repo
+      ansible.builtin.deb822_repository:
+        name: spotify
+        uris: https://repository.spotify.com
+        suites: stable
+        components: non-free
+        signed_by: /etc/apt/keyrings/spotify.gpg
+
+    - name: Install apps from apt
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: "{{ 0 if spotify_repo is changed else 3600 }}"   # the new repo needs an update
+        name: "{{ app_packages.apt }}"
+
+    - name: Check installed packages
+      ansible.builtin.package_facts:
+
+    - name: Download VS Code and Discord
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "/tmp/{{ item.name }}.deb"
+        mode: "0644"
+      loop: "{{ app_debs }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name not in ansible_facts.packages
+
+    - name: Install VS Code and Discord
+      ansible.builtin.apt:
+        deb: "/tmp/{{ item.name }}.deb"
+      loop: "{{ app_debs }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name not in ansible_facts.packages
+
+- name: Install desktop apps (pacman)
+  when: apps | bool and pkg_mgr == 'pacman'
+  block:
+    # The repo packages (app_packages.pacman, paru included) are installed with
+    # the others in "Install packages (pacman)".
+
+    # Only touch paru when an app is missing (updates and rebuilds were done
+    # after the system upgrade), like Waybar's build stamp
+    - name: Check which AUR apps need building
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: pacman -T {{ app_aur | join(' ') }} || true
+      register: aur_todo
+      changed_when: false
+
+    - name: Build and install apps from the AUR
+      when: aur_todo.stdout_lines | length > 0
+      block:
+        # paru builds as the user and runs pacman through sudo, which can't ask
+        # for the password here: let it run pacman without one, just for this
+        - name: Let paru run pacman without a password
+          become: true
+          ansible.builtin.copy:
+            dest: /etc/sudoers.d/ansible-paru
+            content: "{{ ansible_facts['user_id'] }} ALL=(root) NOPASSWD: /usr/bin/pacman\n"
+            mode: "0440"
+            validate: visudo -cf %s
+
+        - name: Install apps from the AUR
+          ansible.builtin.command: paru -S --needed --noconfirm --skipreview {{ aur_todo.stdout_lines | join(' ') }}
+
+      always:
+        - name: Take paru's pacman permission back
+          become: true
+          ansible.builtin.file:
+            path: /etc/sudoers.d/ansible-paru
+            state: absent
+
+- name: Install apps from Flathub, and OpenRGB's device access
+  when: apps | bool
+  become: true
+  block:
+    - name: Add Flathub
+      ansible.builtin.command: >-
+        flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      changed_when: false
+
+    - name: Install apps from Flathub
+      ansible.builtin.command: flatpak install --noninteractive --system flathub {{ item }}
+      args:
+        creates: "/var/lib/flatpak/app/{{ item }}"
+      loop: "{{ app_flatpaks }}"
+
+    # OpenRGB needs udev rules to reach the RGB devices without root (the
+    # Flatpak can't install them itself), and i2c-dev for motherboard and RAM
+    # lighting. The rules come from the installed OpenRGB, so they match it.
+    - name: Get OpenRGB's udev rules
+      ansible.builtin.command: flatpak run org.openrgb.OpenRGB --print-udev-rules
+      register: openrgb_rules
+      changed_when: false
+
+    - name: Install OpenRGB's udev rules
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/60-openrgb.rules
+        content: "{{ openrgb_rules.stdout }}\n"
+        mode: "0644"
+      register: openrgb_rules_file
+
+    - name: Apply the udev rules
+      ansible.builtin.shell: udevadm control --reload-rules && udevadm trigger
+      when: openrgb_rules_file.changed
+
+    - name: Load i2c-dev at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/i2c-dev.conf
+        content: "i2c-dev\n"
+        mode: "0644"
+
+    # The pacman upgrade earlier in the run can replace the running kernel, which
+    # deletes its /lib/modules directory: modprobe then fails until a reboot (the
+    # modules-load.d file above loads it at boot). Nothing to do if it is loaded.
+    - name: Load i2c-dev now
+      ansible.builtin.shell: |
+        if grep -q '^i2c_dev ' /proc/modules; then exit 0; fi
+        if [ ! -d "/lib/modules/$(uname -r)" ]; then echo "running kernel replaced, i2c-dev loads after a reboot"; exit 0; fi
+        modprobe i2c-dev
+      changed_when: false
+
+- name: Make sure ~/.local/share/applications exists
+  when: apps | bool
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications"
+    state: directory
+    mode: "0755"
+
+# T3 Code runs from its AppImage. The app writes its own com.t3tools.T3Code.desktop
+# at every start, but only to register the t3code:// links: it is NoDisplay=true with
+# no StartupWMClass, so it never shows in the menu and Noctalia's dock cannot match
+# the window to it (generic icon). The entry below is the one to use: visible, with
+# the window's class, and the icon by name (the dotfiles' .local/share/icons/hicolor).
+# The release's latest-linux.yml names the current file. Downloads ~190 MB, so only
+# when missing or asked.
+- name: Install T3 Code
+  when: apps | bool and ansible_facts['architecture'] == 'x86_64'
+  block:
+    - name: Check for T3 Code
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/t3code"
+      register: t3code_bin
+
+    - name: Find the latest T3 Code AppImage
+      when: t3code_update | bool or not t3code_bin.stat.exists
+      ansible.builtin.uri:
+        url: "{{ t3code_releases }}/latest-linux.yml"
+        return_content: true
+      register: t3code_latest
+
+    - name: Download the T3 Code AppImage
+      when: t3code_latest is not skipped
+      ansible.builtin.get_url:
+        url: "{{ t3code_releases }}/{{ (t3code_latest.content | from_yaml).path }}"
+        dest: "{{ ansible_facts['env']['HOME'] }}/.local/bin/t3code"
+        mode: "0755"
+        force: true
+
+    # Under another name than the app's own entry, which it rewrites at every start
+    - name: Add the T3 Code menu entry
+      ansible.builtin.copy:
+        dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/t3code.desktop"
+        mode: "0644"
+        content: |
+          [Desktop Entry]
+          Type=Application
+          Name=T3 Code
+          Comment=T3 Code
+          Exec={{ ansible_facts['env']['HOME'] }}/.local/bin/t3code %U
+          Icon=com.t3tools.T3Code
+          Terminal=false
+          Categories=Development;
+          StartupWMClass=com.t3tools.T3Code
+          StartupNotify=false
+
+# Antigravity is installed manually and linked into ~/.local/bin. Not every
+# launcher honours TryExec, so the entry only exists where the executable does.
+- name: Antigravity menu entry
+  when: apps | bool
+  block:
+    - name: Check for the Antigravity executable
+      ansible.builtin.stat:
+        path: "{{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity"
+      register: antigravity_bin
+
+    - name: Add the Antigravity menu entry
+      when: antigravity_bin.stat.exists
+      ansible.builtin.copy:
+        dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
+        mode: "0644"
+        content: |
+          [Desktop Entry]
+          Type=Application
+          Name=Antigravity
+          Comment=Agentic Desktop Application
+          TryExec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity
+          Exec={{ ansible_facts['env']['HOME'] }}/.local/bin/antigravity %U
+          Icon=antigravity
+          Terminal=false
+          Categories=Development;IDE;
+          MimeType=x-scheme-handler/antigravity;
+          StartupWMClass=antigravity
+          StartupNotify=false
+
+    - name: Remove the Antigravity menu entry where it isn't installed
+      when: not antigravity_bin.stat.exists
+      ansible.builtin.file:
+        path: "{{ ansible_facts['env']['HOME'] }}/.local/share/applications/antigravity.desktop"
+        state: absent
+
+# FSearch's Flatpak exports its launcher to /var/lib/flatpak/exports/bin; this
+# gives it a short name on the PATH (~/.local/bin). Runs as the user, not root.
+- name: Link fsearch into ~/.local/bin
+  when: apps | bool
+  block:
+    - name: Link fsearch to the FSearch Flatpak launcher
+      ansible.builtin.file:
+        src: /var/lib/flatpak/exports/bin/io.github.cboxdoerfer.FSearch
+        dest: "{{ ansible_facts['env']['HOME'] }}/.local/bin/fsearch"
+        state: link

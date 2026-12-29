@@ -1,0 +1,111 @@
+---
+# The distro packages of a desktop machine, all in one apt or pacman call (the lists are in
+# group_vars/computers/packages.yaml), the system upgrade and AUR rebuilds.
+
+# --- System (root) ---------------------------------------------------------
+
+- name: Install packages (apt)
+  tags: [ packages ]
+  when: pkg_mgr == 'apt'
+  become: true
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600   # one apt update an hour, not one per run
+    name: "{{ packages }}"
+
+- name: Upgrade the system (pacman)
+  tags: [ packages ]
+  when: pkg_mgr == 'pacman'
+  become: true
+  community.general.pacman:
+    update_cache: true
+    upgrade: true
+
+# No update_cache: the upgrade above just synced the databases. The desktop apps'
+# repo packages (app_packages.pacman) are in this list too, one pacman call for all.
+- name: Install packages (pacman)
+  tags: [ packages ]
+  when: pkg_mgr == 'pacman'
+  become: true
+  community.general.pacman:
+    name: "{{ packages }}"
+
+# A repo upgrade can break AUR packages built against the libraries it replaced
+# (OpenCV 5.0 -> 5.1 broke howdy-next, so face unlock stopped working).
+# checkrebuild lists those; paru -Qua lists AUR packages with a newer version.
+# Both are rebuilt here, in the run that did the upgrade. Missing AUR packages
+# are installed further down, with what needs them.
+- name: Rebuild and update AUR packages (pacman)
+  tags: [ packages ]
+  when: pkg_mgr == 'pacman'
+  block:
+    - name: Find AUR packages the upgrade broke or that have updates
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          command -v paru >/dev/null || exit 0
+          {
+            checkrebuild 2>/dev/null | awk '$1 == "foreign" { print $2 }' \
+              | grep -Fvx -f <(printf '%s\n' {{ aur_prebuilt | join(' ') }}) || true
+            paru -Qua 2>/dev/null | cut -d' ' -f1 || true
+          } | sort -u
+      register: aur_rebuild
+      changed_when: false
+
+    - name: Build them again
+      when: aur_rebuild.stdout_lines | length > 0
+      block:
+        # paru builds as the user and runs pacman through sudo, which can't ask
+        # for the password here: let it run pacman without one, just for this
+        - name: Let paru run pacman without a password
+          become: true
+          ansible.builtin.copy:
+            dest: /etc/sudoers.d/ansible-paru
+            content: "{{ ansible_facts['user_id'] }} ALL=(root) NOPASSWD: /usr/bin/pacman\n"
+            mode: "0440"
+            validate: visudo -cf %s
+
+        - name: Rebuild {{ aur_rebuild.stdout_lines | join(', ') }}
+          ansible.builtin.command: paru -S --rebuild --noconfirm --skipreview {{ aur_rebuild.stdout_lines | join(' ') }}
+
+      always:
+        - name: Take paru's pacman permission back
+          become: true
+          ansible.builtin.file:
+            path: /etc/sudoers.d/ansible-paru
+            state: absent
+
+    # Anything still listed needs a look by hand: a repo package (a partial
+    # upgrade), or an AUR package whose rebuild didn't fix it (if it's a
+    # prebuilt binary, add it to aur_prebuilt)
+    - name: Check nothing else needs a rebuild
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          checkrebuild 2>/dev/null | awk '{ print $2 }' \
+            | grep -Fvx -f <(printf '%s\n' {{ aur_prebuilt | join(' ') }}) || true
+      register: still_broken
+      changed_when: false
+      failed_when: still_broken.stdout | length > 0
+      ignore_errors: true
+
+# CachyOS installs Vim by default; vi and vim open Neovim instead. The links
+# are in /usr/local/bin, ahead of /usr/bin, so they still win if a package
+# brings Vim back.
+- name: Remove Vim (pacman)
+  tags: [ packages ]
+  when: pkg_mgr == 'pacman'
+  become: true
+  community.general.pacman:
+    name: [ vim, gvim, vi, cachyos-zsh-config ]
+    state: absent
+
+- name: Point vi and vim at Neovim (pacman)
+  when: pkg_mgr == 'pacman'
+  become: true
+  ansible.builtin.file:
+    src: /usr/bin/nvim
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+    force: true
+  loop: [ vi, vim ]

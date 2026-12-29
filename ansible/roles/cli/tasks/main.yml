@@ -1,0 +1,42 @@
+---
+- name: Look for Home Manager's links
+  tags: [ always ]
+  ansible.builtin.stat:
+    path: "{{ cli_home }}/.zshrc"
+  register: cli_zshrc
+
+- name: Check the machine
+  tags: [ always ]
+  ansible.builtin.assert:
+    that:
+      - cli_platform in ['apt', 'pacman', 'termux']
+      - cli_platform != 'apt' or ansible_facts['architecture'] == 'x86_64'
+      - termux or ansible_facts['user_id'] != 'root'
+      - not (cli_zshrc.stat.lnk_target | default('')).startswith('/nix/store/')
+    fail_msg: >-
+      The command line setup needs apt (x86_64), pacman or Termux, your own user (not root), and a
+      home folder that Home Manager doesn't manage. For a desktop, add -e desktop=sway.
+    quiet: true
+
+# An include, not an import: Termux's ansible-core doesn't have the pacman module
+- name: Install the packages
+  tags: [ always ]
+  ansible.builtin.include_tasks:
+    file: "packages-{{ cli_platform }}.yml"
+    apply:
+      tags: [ packages ]
+
+- name: Install Neovim and tree-sitter from GitHub
+  tags: [ always ]
+  when: cli_platform == 'apt'
+  ansible.builtin.include_tasks:
+    file: neovim.yml
+    apply:
+      tags: [ neovim ]
+
+- name: Link the settings
+  tags: [ always ]
+  ansible.builtin.include_tasks:
+    file: settings.yml
+    apply:
+      tags: [ settings ]

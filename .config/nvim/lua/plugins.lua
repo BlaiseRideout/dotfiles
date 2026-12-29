@@ -160,8 +160,13 @@ require("lazy").setup({
 				vim.lsp.config("lua_ls", {
 					settings = { Lua = { diagnostics = { globals = { "vim" } } } },
 				})
+				-- Mason has no Android builds: Termux's own lua-language-server and rust-analyzer instead
+				local termux = vim.env.TERMUX_VERSION ~= nil
+				if termux and vim.fn.executable("lua-language-server") == 1 then
+					vim.lsp.enable("lua_ls")
+				end
 				require("mason-lspconfig").setup({
-					ensure_installed = { "lua_ls", "rust_analyzer" },
+					ensure_installed = termux and {} or { "lua_ls", "rust_analyzer" },
 					-- rustaceanvim starts rust-analyzer itself; enabling it here too would conflict
 					automatic_enable = { exclude = { "rust_analyzer" } },
 				})

@@ -1,0 +1,53 @@
+---
+# Ansible has no module for Termux's pkg (its apt module looks in /usr and wants root)
+- name: List the installed packages
+  ansible.builtin.command:
+    argv: [ dpkg-query, -W, -f, "${db:Status-Abbrev}${Package}\n" ]
+  register: cli_installed
+  check_mode: false
+  changed_when: false
+
+- name: Install packages
+  vars:
+    missing: >-
+      {{ cli_packages.termux | difference(cli_installed.stdout_lines
+         | select('match', 'ii ') | map('regex_replace', '^ii +', '') | list) }}
+  when: missing | length > 0
+  ansible.builtin.command:
+    argv: "{{ ['pkg', 'install', '-y'] + missing }}"
+
+- name: Look for Powerline
+  ansible.builtin.command:
+    argv: [ python, -c, "import os, powerline; print(os.path.dirname(powerline.__file__))" ]
+  register: cli_powerline
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Install Powerline
+  when: cli_powerline.rc != 0
+  ansible.builtin.command:
+    argv: [ pip, install, "git+https://github.com/powerline/powerline.git@{{ powerline_version }}" ]
+
+- name: Find Powerline's files
+  ansible.builtin.command:
+    argv: [ python, -c, "import os, powerline; print(os.path.dirname(powerline.__file__))" ]
+  register: cli_powerline
+  check_mode: false
+  changed_when: false
+  failed_when: cli_powerline.rc != 0 and not ansible_check_mode
+
+# Where .zshrc, .bashrc and .tmux.conf look for them, as distro packages have it
+- name: Make the folder for the link to them
+  ansible.builtin.file:
+    path: "{{ cli_prefix }}/share/powerline"
+    state: directory
+    mode: "0755"
+
+- name: Link Powerline's files
+  when: cli_powerline.rc == 0
+  ansible.builtin.file:
+    src: "{{ cli_powerline.stdout }}/bindings"
+    dest: "{{ cli_prefix }}/share/powerline/bindings"
+    state: link
+    force: "{{ ansible_check_mode }}"

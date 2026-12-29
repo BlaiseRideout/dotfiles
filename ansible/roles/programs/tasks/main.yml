@@ -1,0 +1,6 @@
+---
+- name: Install Pi and Neovim's Python provider
+  ansible.builtin.import_tasks: tools.yml
+
+- name: Install the desktop apps
+  ansible.builtin.import_tasks: apps.yml

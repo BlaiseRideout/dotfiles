@@ -1,0 +1,76 @@
+---
+# .zshrc and .bashrc open tmux at login, in a session that nobody is looking at if there is one.
+# The first time, that could be a long-running test.
+- name: Look for the links that are there already
+  ansible.builtin.stat:
+    path: "{{ cli_home }}/{{ item.path }}"
+  loop: "{{ cli_links }}"
+  loop_control: { label: "{{ item.path }}" }
+  register: cli_old
+
+- name: Look for tmux sessions
+  ansible.builtin.command: tmux list-sessions
+  register: tmux_sessions
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Stop if tmux is running before the first time
+  when:
+    - not allow_running_tmux | bool
+    - cli_old.results[1].stat.lnk_target | default('') != cli_links[1].src
+    - tmux_sessions.rc == 0
+  ansible.builtin.fail:
+    msg: >-
+      tmux is running. With these settings your next login would open that session. Finish it first,
+      and run this outside tmux, or leave this part for later with --skip-tags settings, or go on anyway with -e allow_running_tmux=true.
+      Sessions: {{ tmux_sessions.stdout }}
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Get Oh My Zsh
+  ansible.builtin.git:
+    repo: https://github.com/ohmyzsh/ohmyzsh.git
+    dest: "{{ cli_home }}/.local/share/zsh/oh-my-zsh"
+    version: "{{ ohmyzsh_version }}"
+    depth: 1
+
+- name: Make the folders for the links
+  ansible.builtin.file:
+    path: "{{ cli_home }}/{{ item }}"
+    state: directory
+  loop: [ .vim, .config, .local/share/zsh ]
+
+- name: Set existing files aside, as NAME.before-dotfiles
+  when: item.stat.exists and item.stat.lnk_target | default('') != item.item.src
+  ansible.builtin.command:
+    argv: [ mv, -T, --backup=numbered, "{{ cli_home }}/{{ item.item.path }}", "{{ cli_home }}/{{ item.item.path }}.before-dotfiles" ]
+  loop: "{{ cli_old.results }}"
+  loop_control: { label: "{{ item.item.path }}" }
+
+- name: Link the settings
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ cli_home }}/{{ item.path }}"
+    state: link
+    force: "{{ ansible_check_mode }}"    # in a dry run the old files are still there
+  loop: "{{ cli_links }}"
+  loop_control: { label: "{{ item.path }}" }
+
+# .bashrc and .zshrc read it for settings of one machine only; .bashrc complains without it
+- name: Make sure ~/.systemspecificrc exists
+  ansible.builtin.copy:
+    dest: "{{ cli_home }}/.systemspecificrc"
+    content: ""
+    force: false
+    mode: "0644"
+
+- name: Use zsh as the login shell
+  when: not termux
+  become: true
+  ansible.builtin.user:
+    name: "{{ ansible_facts['user_id'] }}"
+    shell: /usr/bin/zsh
+
+- name: Set up Termux itself
+  when: termux
+  ansible.builtin.include_tasks: settings-termux.yml

@@ -1,0 +1,151 @@
+---
+# The command line without Nix: Ansible links the settings that home/common.nix links on the
+# desktops. For uhnet, Termux, and any machine without a desktop.
+#
+# System settings stay as they are: SSH (also ~/.ssh), firewall, network, apt sources, start-up
+# files, users and groups. Not linked: ~/.ssh/config, which names keys a new machine doesn't have.
+
+# The first time, stop if tmux is running: later logins open its session (see settings.yml).
+# true: go on anyway. Nothing here ever touches a running tmux itself.
+allow_running_tmux: false
+
+cli_home: "{{ ansible_facts['env']['HOME'] }}"
+cli_platform: "{{ 'termux' if termux else pkg_mgr }}"   # apt | pacman | termux
+cli_prefix: "{{ ansible_facts['env']['PREFIX'] if termux else '/usr' }}"
+
+cli_packages:
+  apt:
+    - git
+    - curl
+    - build-essential     # nvim-treesitter compiles its parsers
+    - unzip               # also for Mason, which unpacks lua-language-server with it
+    - zip
+    - zsh
+    - zsh-autosuggestions
+    - zsh-syntax-highlighting
+    - powerline           # zsh, bash and tmux prompts (~/.config/powerline)
+    - python3-powerline
+    - python3-pynvim      # Neovim's Python provider, for Vimspector
+    - tmux
+    - fzf
+    - ripgrep
+    - zoxide
+    - htop
+    - jq
+    - ncdu
+    - tree
+    - rename
+    - xxd
+    - gh
+    - nmap
+    - nload
+    - mediainfo
+  pacman:
+    - git
+    - curl
+    - base-devel
+    - unzip
+    - zip
+    - which               # .zshrc and .bashrc use it
+    - zsh
+    - zsh-autosuggestions
+    - zsh-syntax-highlighting
+    - powerline           # includes the Python module
+    - neovim
+    - tree-sitter-cli     # nvim-treesitter needs the CLI, not just libtree-sitter
+    - python-pynvim
+    - tmux
+    - fzf
+    - ripgrep
+    - zoxide
+    - htop
+    - jq
+    - ncdu
+    - tree
+    - github-cli
+    - nmap
+    - nload
+    - mediainfo
+  # Not packaged there: powerline (from its repository, below), nload, the zsh plugins (likewise)
+  termux:
+    - git
+    - curl
+    - clang
+    - make
+    - unzip
+    - zip
+    - which
+    - zsh
+    - python
+    - python-pynvim
+    - neovim
+    - tree-sitter         # includes the CLI
+    - lua-language-server # Mason has no Android builds
+    - tmux
+    - fzf
+    - ripgrep
+    - zoxide
+    - htop
+    - jq
+    - ncdu
+    - tree
+    - util-linux          # rename
+    - xxd
+    - gh
+    - nmap
+    - mediainfo
+    - openssh
+
+# apt: Debian 13's Neovim (0.10) and tree-sitter (0.22) are too old for .config/nvim, so both come
+# from their GitHub releases, into ~/.local/opt. To update: change the version and its sha256,
+# which GitHub shows next to the file. Old versions stay in ~/.local/opt: change it back to return.
+nvim_version: 0.13.0
+nvim_sha256: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
+tree_sitter_version: 0.27.3
+tree_sitter_sha256: 89ec9033f64b5880b46a15b3cc00c4683ac08f649315b79c88c43a3c65a374d2
+cli_releases:
+  - name: nvim
+    version: "{{ nvim_version }}"
+    url: "https://github.com/neovim/neovim/releases/download/v{{ nvim_version }}/nvim-linux-x86_64.tar.gz"
+    sha256: "{{ nvim_sha256 }}"
+    program: nvim-linux-x86_64/bin/nvim
+  - name: tree-sitter
+    version: "{{ tree_sitter_version }}"
+    url: "https://github.com/tree-sitter/tree-sitter/releases/download/v{{ tree_sitter_version }}/tree-sitter-cli-linux-x64.zip"
+    sha256: "{{ tree_sitter_sha256 }}"
+    program: tree-sitter
+
+# Home Manager supplies Oh My Zsh on the desktops. Here: this commit.
+ohmyzsh_version: e6e7b7e896247a4069081ed339c941a956b296e9
+
+# Termux: the plugins and Powerline from their repositories, each at one commit. Powerline is newer than
+# the one on PyPI (2.7), whose daemon doesn't start with Python 3.14
+cli_termux_zsh_plugins:
+  - { name: autosuggestions,     repo: "https://github.com/zsh-users/zsh-autosuggestions.git",     version: e52ee8ca55bcc56a17c828767a3f98f22a68d4eb }   # 0.7.1
+  - { name: syntax-highlighting, repo: "https://github.com/zsh-users/zsh-syntax-highlighting.git", version: db085e4661f6aafd24e5acb5b2e17e4dd5dddf3e }   # 0.8.0
+powerline_version: 11808cbe5c16e4621edcaefa916b5add81eab799
+# Termux's own font has no Powerline symbols. This is Cascadia Code, as in kitty, and only
+# installed where there's no ~/.termux/font.ttf yet
+termux_font_url: https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/patched-fonts/CascadiaCode/CaskaydiaCoveNerdFontMono-Regular.ttf
+termux_font_sha256: 32aa528c1d9be2240ceac90aa05f4e554679cabeb11b93684eb24ec4930bd0ea
+
+# Links into the home folder: the same ones as home/common.nix, without the desktop's.
+# .zshrc looks for the two plugins where Home Manager puts them.
+cli_links: "{{ cli_dotfile_links + cli_plugin_links[cli_platform] }}"
+cli_dotfile_links:
+  - { path: .profile,          src: "{{ dotfiles }}/.profile" }
+  - { path: .bashrc,           src: "{{ dotfiles }}/.bashrc" }
+  - { path: .zshrc,            src: "{{ dotfiles }}/.zshrc" }
+  - { path: .tmux.conf,        src: "{{ dotfiles }}/.tmux.conf" }
+  - { path: .vimrc,            src: "{{ dotfiles }}/.vimrc" }
+  - { path: .vim/colors,       src: "{{ dotfiles }}/.vim/colors" }
+  - { path: .config/nvim,      src: "{{ dotfiles }}/.config/nvim" }
+  - { path: .config/powerline, src: "{{ dotfiles }}/.config/powerline" }
+cli_plugin_links:
+  apt:
+    - { path: .local/share/zsh/autosuggestions,     src: /usr/share/zsh-autosuggestions }
+    - { path: .local/share/zsh/syntax-highlighting, src: /usr/share/zsh-syntax-highlighting }
+  pacman:
+    - { path: .local/share/zsh/autosuggestions,     src: /usr/share/zsh/plugins/zsh-autosuggestions }
+    - { path: .local/share/zsh/syntax-highlighting, src: /usr/share/zsh/plugins/zsh-syntax-highlighting }
+  termux: []

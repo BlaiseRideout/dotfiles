@@ -1,0 +1,19 @@
+---
+# T3 Code's AppImage from GitHub releases into ~/.local/bin/t3code (x86_64, with
+# the desktop apps). Installed once; -e t3code_update=true fetches the latest.
+t3code_update: false
+t3code_releases: https://github.com/pingdotgg/t3code/releases/latest/download
+
+app_debs:
+  - { name: code,    url: "https://update.code.visualstudio.com/latest/linux-deb-x64/stable" }
+  - { name: discord, url: "https://discord.com/api/download?platform=linux&format=deb" }
+
+app_aur:
+  - visual-studio-code-bin
+
+app_flatpaks:
+  - io.github.cboxdoerfer.FSearch
+  - org.openrgb.OpenRGB
+# Spotify rotates its signing key about yearly; get the new id from
+# https://www.spotify.com/download/linux/ when apt reports NO_PUBKEY
+spotify_key: https://download.spotify.com/debian/pubkey_5384CE82BA52C83A.gpg

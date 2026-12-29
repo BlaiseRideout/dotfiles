@@ -1,0 +1,66 @@
+---
+# --- GTK theme and icons ----------------------------------------------------------
+# Orchis-Pink-Dark into ~/.themes and Flatery-Pink-Dark into ~/.local/share/icons. The settings
+# files that select them, and the gtk-4.0 links for libadwaita apps, come from
+# Home Manager; nwg-look changes the settings. Qt apps get Orchis-kde's Kvantum theme
+# recoloured pink (OrchisPinkDark); Home Manager links kvantum.kvconfig that selects it
+# and the environment.d file that makes Qt use Kvantum.
+
+- name: Fetch the GTK theme and icon sources
+  ansible.builtin.git:
+    repo: "{{ item.repo }}"
+    dest: "{{ item.dest }}"
+    depth: 1
+    update: false
+  loop:
+    - { repo: "{{ orchis_repo }}", dest: "{{ orchis_src }}" }
+    - { repo: "{{ flatery_repo }}", dest: "{{ flatery_src }}" }
+    - { repo: "{{ orchis_kde_repo }}", dest: "{{ orchis_kde_src }}" }
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Install the Orchis-Pink-Dark GTK theme
+  ansible.builtin.command: ./install.sh -d "{{ ansible_facts['env']['HOME'] }}/.themes" -t pink -c dark -s standard
+  args:
+    chdir: "{{ orchis_src }}"
+    creates: "{{ ansible_facts['env']['HOME'] }}/.themes/Orchis-Pink-Dark"
+
+# install.sh lists its own folder, so it runs from there
+- name: Install the Flatery-Pink-Dark icons
+  ansible.builtin.command: ./install.sh -v "Pink-Dark"
+  args:
+    chdir: "{{ flatery_src }}"
+    creates: "{{ ansible_facts['env']['HOME'] }}/.local/share/icons/Flatery-Pink-Dark"
+
+# Only the Kvantum theme of Orchis-kde (its install.sh also unpacks Plasma themes and
+# wallpapers). The dark variant has two blues, the focus colour and the selection
+# colour, and both become Orchis-Pink-Dark's pink. A Kvantum theme is a folder with
+# NAME.kvconfig and NAME.svg.
+- name: Install the OrchisPinkDark Kvantum theme
+  ansible.builtin.shell: |
+    set -eu
+    dest="$HOME/.config/Kvantum/OrchisPinkDark"
+    mkdir -p "$dest"
+    for ext in kvconfig svg; do
+      sed -e 's/#4285f4/{{ orchis_pink }}/Ig' -e 's/#3daee6/{{ orchis_pink }}/Ig' \
+        "{{ orchis_kde_src }}/Kvantum/Orchis/OrchisDark.$ext" > "$dest/OrchisPinkDark.$ext"
+    done
+  args:
+    creates: "{{ ansible_facts['env']['HOME'] }}/.config/Kvantum/OrchisPinkDark/OrchisPinkDark.svg"
+
+# Bibata Modern Ice, the cursor in gtk-{3,4}.0/settings.ini, the dconf values and
+# ~/.icons/default (Home Manager, home/hyprland.nix), hyprland.lua and sway's
+# config. The release is Xcursor only; Hyprland falls back to it from
+# hyprcursor. An existing copy (e.g. one with hyprcursor files) is kept.
+- name: Make sure ~/.local/share/icons exists
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env']['HOME'] }}/.local/share/icons"
+    state: directory
+    mode: "0755"
+
+- name: Install the Bibata-Modern-Ice cursor
+  ansible.builtin.unarchive:
+    src: "{{ bibata_url }}"
+    dest: "{{ ansible_facts['env']['HOME'] }}/.local/share/icons"
+    remote_src: true
+    creates: "{{ ansible_facts['env']['HOME'] }}/.local/share/icons/Bibata-Modern-Ice"
