@@ -26,7 +26,11 @@ if ! owns_override && ! ln -s -- "$source" "$override"; then
 fi
 
 dock_pid=
+reveal_pid=
 cleanup() {
+    if [[ -n "$reveal_pid" ]]; then
+        kill "$reveal_pid" 2>/dev/null || true
+    fi
     if [[ -n "$dock_pid" ]]; then
         kill "$dock_pid" 2>/dev/null || true
     fi
@@ -38,6 +42,9 @@ trap cleanup EXIT
 trap 'exit 0' HUP INT TERM
 
 noctalia 9>&- &
+# Visible whenever the focused screen's workspace is empty, as on the desktops.
+NWG_DOCK_CONTROL_DIR="$control" "$here/../../.config/hypr/dock-empty-reveal.py" 9>&- &
+reveal_pid=$!
 NWG_DOCK_CONTROL_DIR="$control" "$dock" -d -i 48 --mb 0 --hide-timeout 400 --launch-animation \
     -s "$here/../../.config/nwg-dock-hyprland/style.css" 9>&- &
 dock_pid=$!
