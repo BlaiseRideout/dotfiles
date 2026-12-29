@@ -65,13 +65,13 @@
       height = 1440
       refresh_rate = "Samsung Electric Company Odyssey G95C HNTY301994:240; AOC 24G15N AP15338Z04043:180"
 
-# The patched nwg-dock (build/nwg-dock, a Rust build) for the desktops, which
-# hyprland.lua starts in place of Noctalia's dock. Rebuilt when build.sh or a
+# The patched nwg-dock (build/nwg-dock, a Rust build) for the desktops and the
+# Yoga, which hyprland.lua starts in place of Noctalia's dock. Rebuilt when build.sh or a
 # patch changes; a running dock stays old until the next login. rust only where
 # no cargo is around yet, as it conflicts with rustup.
 - name: Build the patched nwg-dock
   tags: [ nwg-dock ]
-  when: noctalia | bool and pkg_mgr == 'pacman' and ansible_facts['hostname'] in ['nhuto', 'oeuhnt']
+  when: noctalia | bool and pkg_mgr == 'pacman' and ansible_facts['hostname'] in ['nhuto', 'oeuhnt', 'yoga-linux']
   block:
     - name: Look for cargo
       ansible.builtin.shell: command -v cargo || test -x "$HOME/.cargo/bin/cargo"
