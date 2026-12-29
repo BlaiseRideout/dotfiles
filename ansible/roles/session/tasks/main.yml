@@ -66,9 +66,9 @@
       refresh_rate = "Samsung Electric Company Odyssey G95C HNTY301994:240; AOC 24G15N AP15338Z04043:180"
 
 # The patched nwg-dock (build/nwg-dock, a Rust build) for the desktops, which
-# hyprland.lua starts in place of Noctalia's dock. Built once: rerun build.sh by
-# hand after changing a patch. rust only where no cargo is around yet, as it
-# conflicts with rustup.
+# hyprland.lua starts in place of Noctalia's dock. Rebuilt when build.sh or a
+# patch changes; a running dock stays old until the next login. rust only where
+# no cargo is around yet, as it conflicts with rustup.
 - name: Build the patched nwg-dock
   tags: [ nwg-dock ]
   when: noctalia | bool and pkg_mgr == 'pacman' and ansible_facts['hostname'] in ['nhuto', 'oeuhnt']
@@ -87,9 +87,9 @@
         state: present
 
     - name: Build and install nwg-dock
-      ansible.builtin.command: "{{ playbook_dir }}/../build/nwg-dock/build.sh"
-      args:
-        creates: "{{ ansible_facts['env']['HOME'] }}/.local/bin/nwg-dock"
+      ansible.builtin.command: "{{ playbook_dir }}/../build/nwg-dock/build.sh --if-changed"
+      register: nwg_dock_build
+      changed_when: nwg_dock_build.stdout != 'unchanged'
       environment:
         PATH: "{{ ansible_facts['env']['HOME'] }}/.cargo/bin:{{ ansible_facts['env']['PATH'] }}"
 
