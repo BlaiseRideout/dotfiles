@@ -6,6 +6,11 @@
 {
   imports = [ ../../yoga/nix/module.nix ../csp.nix ../llama-utils.nix ../gdrive-sync.nix ];
   llama-utils.role = "client";
-  gdrive-sync.paths."images/wallpapers" = { };
+  gdrive-sync.paths = {
+    "images/wallpapers" = { };
+    # Only passwords.kdbx, with the file Keepass2Android made in the Drive root, as on nhuto.
+    # First-time setup: download it, then scripts/keepass-sync init
+    "documents/keepass".exec = "%h/scripts/keepass-sync";
+  };
   yoga.enable = true;
 }
