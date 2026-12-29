@@ -38,7 +38,7 @@
 #   gaming      Steam (desktops and the Yoga)   greeter     the login screens (nhuto's, oeuhnt's and the Yoga's)
 #   secureboot  Yoga Book Secure Boot tools     waybar      the self-built Waybar (pacman)
 #   nix         Nix, flakes and the Home Manager switch
-#   nwg-dock    the desktops' patched dock (build/nwg-dock)
+#   nwg-dock    the patched dock (build/nwg-dock)
 #   deluge      the Deluge GTK patches and their pacman hook (patches/deluge; pacman only, also under packages)
 # Per-task timings print at the
 # end of every run (ansible.cfg, profile_tasks).
