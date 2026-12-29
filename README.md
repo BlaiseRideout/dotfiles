@@ -14,8 +14,16 @@ New machine (Linux Mint / Ubuntu, or CachyOS / Arch):
     ansible-playbook setup.yaml -e desktop=openbox   # Openbox + tint2
     ansible-playbook setup.yaml -e apps=false        # skip the desktop apps (GIMP, Spotify, VS Code, ...)
 
-This installs the distro's packages (apt or pacman, whichever is there), Nix
-and the Home Manager config for this machine (`<user>@<hostname>` in
+uhnet, the headless Debian server (shell, tmux and Neovim only, without Nix):
+
+    sudo apt install ansible git
+    git clone https://github.com/BlaiseRideout/dotfiles.git ~/.dotfiles
+    cd ~/.dotfiles/ansible
+    ansible-playbook server.yaml --check --diff      # look first
+    ansible-playbook server.yaml
+
+On the other machines, `setup.yaml` installs the distro's packages (apt or
+pacman, whichever is there), Nix and the Home Manager config for this machine (`<user>@<hostname>` in
 `flake.nix`, else its generic `laptop` config, or `-e hm_config=<name>`).
 
 Layout:
@@ -25,7 +33,7 @@ Layout:
 - `home/sway.nix`, `home/hyprland.nix`, `home/openbox.nix`: per desktop
 - `home/hosts/<hostname>.nix`: per machine
 - `build/`: the self-built Waybar (pacman) and nwg-dock
-- `ansible/setup.yaml`: system setup
+- `ansible/setup.yaml`: system setup; `ansible/server.yaml`: the same for uhnet, without a desktop
 - `csp/`: Clip Studio Paint under Wine (Bottles), `home/csp.nix` and the `csp` role
 
 Linked files point into this checkout, so edits take effect without a rebuild.

@@ -1,7 +1,7 @@
 ---
 # Set up a new install: packages, Nix, the dotfiles via Home Manager, and the
 # desktop. Works on Linux Mint / Ubuntu (apt) and CachyOS / Arch (pacman),
-# picked by the package manager Ansible finds.
+# picked by the package manager Ansible finds. uhnet, the server, has its own: server.yaml.
 #
 #   sudo apt install ansible git       # Mint / Ubuntu
 #   sudo pacman -S ansible git         # CachyOS / Arch
@@ -9,7 +9,7 @@
 #   cd ~/.dotfiles/ansible
 #   ansible-playbook setup.yaml                        # Hyprland + Noctalia (Sway as the fallback; apt: Sway only)
 #   ansible-playbook setup.yaml -e desktop=openbox     # Openbox + tint2 machine
-#   ansible-playbook setup.yaml -e apps=false          # skip the desktop apps (already the default on uhnet)
+#   ansible-playbook setup.yaml -e apps=false          # skip the desktop apps
 #   ansible-playbook setup.yaml -e hyprland=false      # Sway only (Hyprland is the default on pacman)
 #   (on yoga-linux the Yoga Book 9i extras are in yoga/ansible/yoga.yaml, which this playbook includes)
 #   ansible-playbook setup.yaml -e llama_update=true   # update llama.cpp (installed by default on nhuto)
@@ -50,10 +50,10 @@
     # CachyOS shell and its flat tray-icon adapter: wherever Hyprland comes
     # from the distro (pacman).
     noctalia: "{{ pkg_mgr == 'pacman' and hyprland | bool }}"
-    # GIMP, Spotify, VS Code, Discord, etc. (see below). Off on uhnet, a server.
-    apps: "{{ ansible_facts['hostname'] != 'uhnet' }}"
-    # Openbox only: nm-applet. uhnet has a static IP from a network config file instead.
-    nm_applet: "{{ ansible_facts['hostname'] != 'uhnet' }}"
+    # GIMP, Spotify, VS Code, Discord, etc. (see below).
+    apps: true
+    # Openbox only: nm-applet
+    nm_applet: true
     # llama.cpp from llama.app's prebuilt binaries (CUDA here), for llama-serve.service
     # (home/hosts/nhuto.nix). Installed once; -e llama_update=true fetches the latest,
     # or -e llama_version=b12019 a given build.
@@ -275,7 +275,7 @@
       - image/tiff
       - image/avif
 
-    # The tray applet for NetworkManager; uhnet doesn't use it (nm_applet: false)
+    # The tray applet for NetworkManager (nm_applet)
     nm_applet_packages:
       apt:
         - network-manager-gnome
@@ -341,6 +341,12 @@
          + (app_packages.pacman if apps | bool and pkg_mgr == 'pacman' else []) }}
 
   tasks:
+    - name: Check that this isn't the server
+      tags: [ always ]
+      ansible.builtin.assert:
+        that: ansible_facts['hostname'] != 'uhnet'
+        fail_msg: uhnet has no desktop. Use server.yaml there.
+
     - name: Check the variables
       tags: [ always ]
       ansible.builtin.assert:

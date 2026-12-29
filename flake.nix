@@ -59,12 +59,6 @@
           username = "blaise";
           modules = [ ./home/sway.nix ./home/hyprland.nix ./home/noctalia.nix ];
         };
-
-        # Openbox + tint2
-        "blaise@uhnet" = mkHome {
-          username = "blaise";
-          modules = [ ./home/openbox.nix ];
-        };
       };
     };
 }
