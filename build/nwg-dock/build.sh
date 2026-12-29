@@ -7,27 +7,43 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 version=0.7.0
 crate="nwg-dock-$version"
 checksum=692f57874dbd7c2c5d1675e91c2471ec778367a9de46daa719af3300235bfa2f
+common_checksum=c0cbfa6d9576361567777c19334151c20a763f91b6bf7a576511ff848c5c481b
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-archive="$work/$crate.crate"
-for cached in "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/"$crate.crate"; do
-    if [[ -f "$cached" ]]; then
-        cp -- "$cached" "$archive"
-        break
+# Download a crate (or take cargo's cached copy), check it and unpack it in $work.
+unpack() { # name version sha256
+    local archive="$work/$1-$2.crate" cached
+    for cached in "${CARGO_HOME:-$HOME/.cargo}"/registry/cache/*/"$1-$2.crate"; do
+        if [[ -f "$cached" ]]; then
+            cp -- "$cached" "$archive"
+            break
+        fi
+    done
+    if [[ ! -f "$archive" ]]; then
+        curl --fail --silent --show-error --location \
+            "https://static.crates.io/crates/$1/$1-$2.crate" --output "$archive"
     fi
-done
-if [[ ! -f "$archive" ]]; then
-    curl --fail --silent --show-error --location \
-        "https://static.crates.io/crates/nwg-dock/$crate.crate" --output "$archive"
-fi
-printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
+    printf '%s  %s\n' "$3" "$archive" | sha256sum --check
+    tar -xf "$archive" -C "$work"
+}
 
-tar -xf "$archive" -C "$work"
+apply() { # patch directory
+    for change in "$1"/*.patch; do
+        patch --batch --forward -p1 < "$change"
+    done
+}
+
+unpack nwg-dock "$version" "$checksum"
+unpack nwg-common "$version" "$common_checksum"
+(cd -- "$work/nwg-common-$version" && apply "$here/nwg-common")
+
 cd -- "$work/$crate"
-for change in "$here"/*.patch; do
-    patch --batch --forward -p1 < "$change"
-done
+apply "$here"
+# Use the patched nwg-common. Its lock entry loses the registry source, so that
+# --locked still holds for everything else.
+printf '\n[patch.crates-io]\nnwg-common = { path = "../nwg-common-%s" }\n' "$version" >> Cargo.toml
+sed -i '/^name = "nwg-common"$/,/^$/{/^source = /d;/^checksum = /d}' Cargo.lock
 
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nwg-dock/target}
 cargo build --locked --release

@@ -1,0 +1,10 @@
+--- a/src/hyprland/types.rs
++++ b/src/hyprland/types.rs
+@@ -3,6 +3,7 @@
+ /// Reference to a workspace (embedded in Client and Monitor).
+ #[derive(Debug, Clone, Default, Deserialize)]
++#[serde(default)]
+ pub struct WorkspaceRef {
+     pub id: i32,
+     pub name: String,
+ }
