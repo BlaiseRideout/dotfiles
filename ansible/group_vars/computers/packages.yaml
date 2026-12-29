@@ -1,6 +1,9 @@
 ---
-# Package lists per package manager, same order in both
-base_packages:
+# Packages for desktops and laptops only, per package manager, same order in both. A command line only
+# machine installs none of these: its list is cli_packages in roles/cli/defaults/main.yml.
+
+# On every desktop, whichever session it uses
+desktop_packages:
   apt:
     - git
     - curl
@@ -195,7 +198,7 @@ waybar_build_packages:
   - glib2-devel      # gdbus-codegen
 
 packages: >-
-  {{ base_packages[pkg_mgr]
+  {{ desktop_packages[pkg_mgr]
      + (sway_packages[pkg_mgr] if desktop == 'sway' else openbox_packages[pkg_mgr])
      + (nm_applet_packages[pkg_mgr] if desktop == 'openbox' and nm_applet | bool else [])
      + (hyprland_packages if hyprland | bool and pkg_mgr == 'pacman' else [])

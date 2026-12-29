@@ -1,6 +1,6 @@
 ---
 # --- Tailscale ----------------------------------------------------------------
-# pacman: the package is in base_packages. apt: Tailscale's own script adds
+# pacman: the package is in desktop_packages. apt: Tailscale's own script adds
 # their apt repository (it knows Mint's Ubuntu base) and installs the package.
 # Logging in is interactive: `sudo tailscale up --operator=$USER` once per machine.
 # The operator setting (below) lets the user run `tailscale up/down/set` and the

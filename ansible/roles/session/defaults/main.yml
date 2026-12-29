@@ -1,6 +1,6 @@
 ---
 # Default apps by MIME type, set with xdg-mime (~/.config/mimeapps.list).
-# smplayer comes from app_packages (apps=true); qView from base_packages.
+# smplayer comes from app_packages (apps=true); qView from desktop_packages.
 video_player: smplayer.desktop
 video_mimes:
   - video/mp4
