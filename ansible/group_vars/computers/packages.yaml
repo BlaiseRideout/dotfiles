@@ -28,6 +28,8 @@ desktop_packages:
     - sassc             # builds the Orchis GTK theme
     - qt5-style-kvantum # the Orchis Qt theme's engine
     - qt6-style-kvantum
+    - gnome-keyring     # org.freedesktop.secrets login keyring
+    - libpam-gnome-keyring # PAM unlock on login / password change
   # Tailscale isn't in Ubuntu's repos: its install script adds Tailscale's
   # apt repository (below)
   pacman:
@@ -58,6 +60,7 @@ desktop_packages:
     - sassc             # builds the Orchis GTK theme
     - kvantum           # the Orchis Qt theme's engine (Qt 6)
     - kvantum-qt5
+    - gnome-keyring     # org.freedesktop.secrets login keyring (includes pam_gnome_keyring.so)
     - tailscale
     - npm
     - sshpass

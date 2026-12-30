@@ -33,6 +33,57 @@
     scope: user
     state: started
 
+# Standard desktop login keyring (same daemon as nhuto). Socket activation
+# provides org.freedesktop.secrets; PAM unlocks the login keyring via greetd
+# and keeps it in sync when passwd changes the system password.
+- name: Enable the GNOME Keyring daemon socket
+  tags: [ keyring ]
+  ansible.builtin.systemd:
+    name: gnome-keyring-daemon.socket
+    scope: user
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'started' if (graphical_session.rc | default(3)) == 0 else omit }}"
+
+- name: Configure PAM for GNOME Keyring
+  tags: [ keyring, greeter ]
+  when: pkg_mgr == 'pacman'
+  become: true
+  block:
+    - name: Check for /etc/pam.d/greetd
+      ansible.builtin.stat:
+        path: /etc/pam.d/greetd
+      register: pam_greetd
+
+    - name: Capture login password for GNOME Keyring in greetd
+      when: pam_greetd.stat.exists
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/greetd
+        insertafter: '^auth\s+include\s+system-local-login'
+        regexp: '^auth\s+.*pam_gnome_keyring\.so'
+        line: "auth       optional     pam_gnome_keyring.so"
+
+    - name: Auto-start GNOME Keyring session in greetd
+      when: pam_greetd.stat.exists
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/greetd
+        insertafter: '^session\s+include\s+system-local-login'
+        regexp: '^session\s+.*pam_gnome_keyring\.so'
+        line: "session    optional     pam_gnome_keyring.so auto_start"
+
+    - name: Check for /etc/pam.d/passwd
+      ansible.builtin.stat:
+        path: /etc/pam.d/passwd
+      register: pam_passwd
+
+    - name: Update GNOME Keyring password when changing system password
+      when: pam_passwd.stat.exists
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/passwd
+        insertafter: '^password\s+include\s+system-auth'
+        regexp: '^password\s+.*pam_gnome_keyring\.so'
+        line: "password   optional     pam_gnome_keyring.so use_authtok"
+
 # Tailscale's tray icon (Home Manager links and enables the unit, home/noctalia.nix; needs the operator set above, and a logged-in tailscale)
 - name: Enable and start the Tailscale systray
   when: noctalia | bool
