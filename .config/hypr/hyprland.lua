@@ -628,7 +628,7 @@ local function hide(name, w)
     hl.dispatch(hl.dsp.window.move({ workspace = "special:" .. name, follow = false, window = sel(w) }))
 end
 
-local function show(name, w)
+local function show(name, w, monitor)
     local app = apps[name]
     if app.overlay then
         local special = hl.get_active_special_workspace()
@@ -637,8 +637,10 @@ local function show(name, w)
         end
         fit_overlay(w)
     else
-        local ws = hl.get_active_workspace()
-        hl.dispatch(hl.dsp.window.move({ workspace = tostring(ws.id), window = sel(w) }))
+        local ws = (monitor and hl.get_active_workspace(monitor)) or hl.get_active_workspace()
+        if ws then
+            hl.dispatch(hl.dsp.window.move({ workspace = tostring(ws.id), window = sel(w) }))
+        end
     end
     hl.dispatch(hl.dsp.focus({ window = sel(w) }))
 end
@@ -730,6 +732,25 @@ end)
 hl.on("window.minimize", function(w, minimized)
     if w and minimized and w.class == apps.t3code.class then
         hide("t3code", w)
+    end
+end)
+
+-- nwg-dock (and anything else that focuses a window in special:t3code) opens
+-- the special workspace as an overlay. For non-overlay scratch apps, move the
+-- window onto the monitor's active workspace and close the overlay instead,
+-- matching the tray icon's scratch_show().
+hl.on("workspace.special_active", function(ws, monitor)
+    if not ws then return end
+    local name = ws.name:match("^special:(.+)$")
+    local app = name and apps[name]
+    if not app or app.overlay then return end
+    local w = find_window(app)
+    if not (w and w.workspace and w.workspace.name == ws.name) then return end
+    show(name, w, monitor)
+    local active_special = (monitor and hl.get_active_special_workspace(monitor)) or hl.get_active_special_workspace()
+    if active_special and active_special.name == ws.name then
+        hl.dispatch(hl.dsp.workspace.toggle_special(name))
+        hl.dispatch(hl.dsp.focus({ window = sel(w) }))
     end
 end)
 
