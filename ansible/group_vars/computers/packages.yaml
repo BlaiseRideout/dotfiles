@@ -133,6 +133,10 @@ hyprland_packages:
   - hyprpolkitagent
   - xdg-desktop-portal-hyprland
   - grimblast-git       # CachyOS's repo (AUR elsewhere)
+  - gpu-screen-recorder # scripts/capture.sh: screen recording
+  - tesseract         # scripts/capture.sh: OCR
+  - tesseract-data-eng
+  - libnotify         # notify-send
   - fuzzel
   - cliphist
 
