@@ -49,6 +49,10 @@
       ".local/share/zsh/oh-my-zsh".source = "${pkgs.oh-my-zsh}/share/oh-my-zsh";
       ".local/share/zsh/autosuggestions".source = "${pkgs.zsh-autosuggestions}/share/zsh-autosuggestions";
       ".local/share/zsh/syntax-highlighting".source = "${pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting";
+      # Minimal always-loaded agent context (Claude Code, Antigravity, Gemini CLI).
+      ".claude/CLAUDE.md".source = dotfilesLink "agent/global.md";
+      ".gemini/config/GEMINI.md".source = dotfilesLink "agent/global.md";
+      ".gemini/GEMINI.md".source = dotfilesLink "agent/global.md";
     };
 
   dotfiles.configDirs = [
