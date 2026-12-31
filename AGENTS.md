@@ -37,4 +37,4 @@ Read the doc that matches the task:
 - `docs/dotfiles.md` — Repo layout, Home Manager modules, per-host configs (`nhuto`, `oeuhnt`, `yoga-linux`, `laptop`), Ansible roles & CLI-only mode.
 - `docs/apps-and-services.md` — Theme/fonts, shell, apps, systemd user units, Google Drive bisync (`gdrive-sync` / `keepass-sync`), `oeuhnt` SSD backup, Sway fallback.
 - `yoga/README.md` — Yoga Book 9i specifics.
-- `vendor/llama-utils/README.md` — Local `llama.cpp` router and client tools.
+- `vendor/llama-utils/AGENTS.md` & `vendor/llama-utils/README.md` — Local `llama.cpp` router, model table, `sbx-llama` sandboxes, and agent operational rules.
