@@ -1353,6 +1353,10 @@ hl.bind("Print",         run(shot:format("area")))
 hl.bind("SHIFT + Print", run(shot:format("active")))
 hl.bind("CTRL + Print",  run(shot:format("output")))
 
+-- Record a region (press again to stop) and copy a region's text (scripts/capture.sh)
+hl.bind("SUPER + Print",         run("~/scripts/capture.sh record"))
+hl.bind("SUPER + SHIFT + Print", run("~/scripts/capture.sh ocr"))
+
 -- Laptop lid (lid_changed, MONITORS)
 hl.bind("switch:on:Lid Switch",  function() lid_changed(true) end,  { locked = true })
 hl.bind("switch:off:Lid Switch", function() lid_changed(false) end, { locked = true })
