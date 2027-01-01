@@ -23,6 +23,7 @@
 - `fsearch-update.timer` — Daily FSearch index update (`fsearch -u`).
 - `noctalia-flat-tray.service` & `tailscale-systray.service` — Noctalia tray integration (`home/noctalia.nix`).
 - `llama-serve.service` — Local `llama.cpp` router on `127.0.0.1:9931` (`nhuto` only, `home/llama-utils.nix`).
+- `llama-tokens.timer` — Adds up the router's token counts from its log every minute (`nhuto` only, `home/llama-utils.nix`); `llama-tokens` shows them per day and model.
 - `holo-wallpapers.{path,timer}` — Crops new wallpapers in `~/images/wallpapers/holo/wide` into `dualwide`/`ultrawide`/`vertical` using `llama-serve` + waifu2x (`home/holo-wallpapers.nix`).
 - `flatpak-nvidia-sync.timer` — Matches user Flatpak NVIDIA GL runtimes to host driver version (`home/flatpak-nvidia-sync.nix`).
 - `gdrive-sync@<path>.timer` & `gdrive-sync-watch@<path>.service` — Two-way Google Drive sync (`home/gdrive-sync.nix`).
